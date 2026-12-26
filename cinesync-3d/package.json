@@ -1,0 +1,42 @@
+{
+  "name": "cinesync-3d",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "concurrently -k -n \"NEXT,SOCKET\" -c \"cyan,magenta\" \"npm run dev:web\" \"npm run dev:server\"",
+    "dev:web": "next dev --port 3000",
+    "dev:server": "tsx watch server/socket.ts",
+    "build": "next build",
+    "build:server": "tsc -p tsconfig.server.json",
+    "start": "concurrently -k -n \"NEXT,SOCKET\" -c \"cyan,magenta\" \"npm run start:web\" \"npm run start:server\"",
+    "start:web": "next start --port 3000",
+    "start:server": "tsx server/socket.ts",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
+    "lint": "eslint ."
+  },
+  "dependencies": {
+    "@react-three/drei": "^10.7.9",
+    "@react-three/fiber": "^9.8.2",
+    "hls.js": "^1.7.5",
+    "lucide-react": "^1.31.0",
+    "next": "16.3.4",
+    "react": "19.2.6",
+    "react-dom": "19.2.6",
+    "socket.io": "^4.8.4",
+    "socket.io-client": "^4.8.4",
+    "three": "^0.186.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.2.1",
+    "@types/node": "^22.19.19",
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.3",
+    "@types/three": "^0.186.0",
+    "concurrently": "^10.0.5",
+    "eslint": "^9.39.4",
+    "eslint-config-next": "16.3.4",
+    "tailwindcss": "^4.2.1",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3"
+  }
+}
