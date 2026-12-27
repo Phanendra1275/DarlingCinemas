@@ -416,7 +416,7 @@ export function CommandDock({
 
         <button
           type="button"
-          className={`ed-dock-btn ${popover === "react" ? "is-active" : ""}`}
+          className={`ed-dock-btn ed-hide-mobile ${popover === "react" ? "is-active" : ""}`}
           aria-label="Reactions"
           title="Send Reaction"
           onClick={() => togglePopover("react")}
@@ -426,7 +426,7 @@ export function CommandDock({
 
         <button
           type="button"
-          className={`ed-dock-btn ${popover === "lights" ? "is-active" : ""}`}
+          className={`ed-dock-btn ed-hide-mobile ${popover === "lights" ? "is-active" : ""}`}
           aria-label="Lighting ambiance"
           title={`Lighting: ${lightingPreset}`}
           onClick={() => togglePopover("lights")}
