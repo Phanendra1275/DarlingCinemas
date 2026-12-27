@@ -29,8 +29,6 @@ export interface SettingsPanelProps {
   onToggleHighRefresh: (v: boolean) => void;
   reducedMotion: boolean;
   onToggleReducedMotion: (v: boolean) => void;
-  showProjectorBeam: boolean;
-  onToggleProjectorBeam: (v: boolean) => void;
   volume: number;
   isMuted: boolean;
   onToggleMute: () => void;
@@ -65,8 +63,6 @@ export function SettingsPanel({
   onToggleHighRefresh,
   reducedMotion,
   onToggleReducedMotion,
-  showProjectorBeam,
-  onToggleProjectorBeam,
   volume,
   isMuted,
   onToggleMute,
@@ -154,14 +150,6 @@ export function SettingsPanel({
       </div>
 
       <div style={{ marginTop: 10 }}>
-        <label className="ed-switch-row">
-          <span>Laser projector beam &amp; haze</span>
-          <input
-            type="checkbox"
-            checked={showProjectorBeam}
-            onChange={(e) => onToggleProjectorBeam(e.target.checked)}
-          />
-        </label>
         <label className="ed-switch-row">
           <span>High refresh target (120Hz+)</span>
           <input

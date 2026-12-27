@@ -46,7 +46,6 @@ export type TheatreProps={
   isTouch?:boolean;
   isLanding?:boolean;
   lightingPreset?:LightingPreset;
-  showProjectorBeam?:boolean;
   occupiedSeats?:Record<string,{name:string;isMe:boolean;color:string}>;
   localReaction?:{emoji:string;id:string}|null;
   walk?:number;
@@ -715,44 +714,6 @@ export default function Theatre(props:TheatreProps){
         room.rightSpill.intensity = T.MathUtils.lerp(room.rightSpill.intensity, 4.5 * idleMul, lb);
       }
 
-      // Drive IMAX Dual-Laser Projector Beam, Lens Glow & Floating Dust Motes
-      const beamEnabled = p.showProjectorBeam ?? true;
-      const isPlayingVideo = ready && !video!.paused;
-      const beamTarget = !beamEnabled
-        ? 0
-        : isPlayingVideo
-        ? mode === 'Movie Dark' ? 0.24 : mode === 'Dim' ? 0.16 : 0.055
-        : mode === 'Movie Dark' ? 0.15 : mode === 'Dim' ? 0.105 : 0.025;
-      const beamColorTarget = isPlayingVideo ? tC : targetBackCol.set('#7cc4ff');
-      room.beamUniforms.uColor.value.lerp(beamColorTarget, lb);
-      room.beamUniforms.uIntensity.value = T.MathUtils.lerp(room.beamUniforms.uIntensity.value, beamTarget, lb);
-      room.beamUniforms.uTime.value = p.reducedMotion ? 0 : elapsed;
-      room.projectorBeam.visible = room.beamUniforms.uIntensity.value > 0.004;
-
-      room.lensGlowMat.color.lerp(beamColorTarget, lb);
-      room.lensGlowMat.opacity = T.MathUtils.lerp(room.lensGlowMat.opacity, beamEnabled ? (isPlayingVideo ? 0.98 : 0.72) : 0.18, lb);
-      room.projectorLight.color.lerp(beamColorTarget, lb);
-      room.projectorLight.intensity = T.MathUtils.lerp(room.projectorLight.intensity, beamEnabled ? (isPlayingVideo ? 3.2 : 1.8) : 0.2, lb);
-
-      room.moteMat.color.lerp(beamColorTarget, lb);
-      room.moteMat.opacity = T.MathUtils.lerp(room.moteMat.opacity, beamTarget * 1.45, lb);
-      room.beamMotes.visible = room.moteMat.opacity > 0.01 && !p.lite;
-      if (room.beamMotes.visible && !p.reducedMotion) {
-        const posAttr = room.beamMotes.geometry.getAttribute('position') as T.BufferAttribute;
-        const arr = posAttr.array as Float32Array;
-        const mp = room.moteParams;
-        for (let i = 0; i < room.moteBaseT.length; i++) {
-          const ph = room.motePhase[i];
-          const tShift = (room.moteBaseT[i] + elapsed * 0.006 * (0.6 + (i % 5) * 0.12)) % 0.88 + 0.04;
-          const hw = T.MathUtils.lerp(mp.pHW, mp.sHW, tShift);
-          const hh = T.MathUtils.lerp(mp.pHH, mp.sHH, tShift);
-          arr[i * 3] = room.moteUV[i * 2] * hw + Math.sin(elapsed * 0.35 + ph) * 0.08;
-          arr[i * 3 + 1] = T.MathUtils.lerp(mp.pY, mp.sY, tShift) + room.moteUV[i * 2 + 1] * hh + Math.cos(elapsed * 0.28 + ph) * 0.06;
-          arr[i * 3 + 2] = T.MathUtils.lerp(mp.portZ, mp.scrZ, tShift);
-        }
-        posAttr.needsUpdate = true;
-      }
-
       renderer.render(scene,camera);
       count++;
       if(t-fpsAt>1000){p.onFps?.(Math.round(count*1000/(t-fpsAt)));count=0;fpsAt=t;}
@@ -788,9 +749,6 @@ export default function Theatre(props:TheatreProps){
       gs.forEach(g=>g.dispose());
       ms.forEach(m=>m.dispose());
       ts.add(room.welcome);
-      ts.add(room.moteTex);
-      room.beamMotes.geometry.dispose();
-      room.moteMat.dispose();
       if(texture)ts.add(texture);
       ts.forEach(tx=>tx.dispose());
       renderer.dispose();

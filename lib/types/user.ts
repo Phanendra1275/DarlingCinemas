@@ -19,5 +19,4 @@ export type DarlingPreferences = {
     reducedMotion?: boolean;
     highRefresh?: boolean;
     lightingPreset?: "Auto" | "Lights On" | "Dim" | "Movie Dark";
-    projectorBeam?: boolean;
 };

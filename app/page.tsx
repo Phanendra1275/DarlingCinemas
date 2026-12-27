@@ -56,7 +56,6 @@ export default function Home() {
   const [fps, setFps] = useState<number | null>(null);
   const [quality, setQuality] = useState<QualityMode>("Adaptive");
   const [lightingPreset, setLightingPreset] = useState<LightingPreset>("Auto");
-  const [showProjectorBeam, setShowProjectorBeam] = useState(true);
   const [reduced, setReduced] = useState(false);
   const [highRefresh, setHighRefresh] = useState(false);
 
@@ -103,7 +102,6 @@ export default function Home() {
         if (prefs.reducedMotion !== undefined) setReduced(prefs.reducedMotion);
         if (prefs.highRefresh !== undefined) setHighRefresh(prefs.highRefresh);
         if (prefs.lightingPreset) setLightingPreset(prefs.lightingPreset);
-        if (prefs.projectorBeam !== undefined) setShowProjectorBeam(prefs.projectorBeam);
       }
       const saved = sessionManager.restoreSession();
       if (saved) {
@@ -259,16 +257,15 @@ export default function Home() {
   }, [roomSeats, roomMembers]);
 
   const persistPrefs = useCallback(
-    (next: Partial<{ quality: QualityMode; reducedMotion: boolean; highRefresh: boolean; lightingPreset: LightingPreset; projectorBeam: boolean }>) => {
+    (next: Partial<{ quality: QualityMode; reducedMotion: boolean; highRefresh: boolean; lightingPreset: LightingPreset }>) => {
       darlingStorage.savePreferences({
         quality: next.quality ?? quality,
         reducedMotion: next.reducedMotion ?? reduced,
         highRefresh: next.highRefresh ?? highRefresh,
         lightingPreset: next.lightingPreset ?? lightingPreset,
-        projectorBeam: next.projectorBeam ?? showProjectorBeam,
       });
     },
-    [quality, reduced, highRefresh, lightingPreset, showProjectorBeam]
+    [quality, reduced, highRefresh, lightingPreset]
   );
 
   const ensureLocalProfile = useCallback(
@@ -518,7 +515,6 @@ export default function Home() {
           isTouch={isTouch}
           isLanding={appState === "LANDING"}
           lightingPreset={lightingPreset}
-          showProjectorBeam={showProjectorBeam}
           occupiedSeats={occupiedSeats}
           localReaction={localReaction}
           walk={walk}
@@ -808,11 +804,6 @@ export default function Home() {
         onToggleReducedMotion={(v) => {
           setReduced(v);
           persistPrefs({ reducedMotion: v });
-        }}
-        showProjectorBeam={showProjectorBeam}
-        onToggleProjectorBeam={(v) => {
-          setShowProjectorBeam(v);
-          persistPrefs({ projectorBeam: v });
         }}
         volume={media.volume}
         isMuted={media.isMuted}
