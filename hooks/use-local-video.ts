@@ -17,7 +17,7 @@ export function parseGoogleDriveUrl(url: string) {
 
 export function useLocalVideo(){
   const [videoElement,setVideoElement]=useState<HTMLVideoElement|null>(null),[isPlaying,setIsPlaying]=useState(false),[progress,setProgress]=useState(0),[duration,setDuration]=useState(0),[volume,setVolume]=useState(1),[isMuted,setIsMuted]=useState(false),[playbackRate,setPlaybackRate]=useState(1),[isLooping,setIsLooping]=useState(false),[filename,setFilename]=useState<string|null>(null),[status,setStatus]=useState<'idle'|'loading'|'ready'|'error'>('idle'),[error,setError]=useState('');
-  const objectUrl=useRef<string|null>(null),streamRef=useRef<MediaStream|null>(null),isLocalScreenShare=useRef(false),cancelCandidate=useRef<(()=>void)|null>(null),generation=useRef(0);
+  const objectUrl=useRef<string|null>(null),streamRef=useRef<MediaStream|null>(null),isLocalScreenShare=useRef(false),cancelCandidate=useRef<(()=>void)|null>(null),generation=useRef(0),autoplayBlocked=useRef(false);
 
   useEffect(()=>{
     const el=document.createElement('video');
@@ -56,16 +56,22 @@ export function useLocalVideo(){
     el.addEventListener('canplay',ready);
     el.addEventListener('error',fail);
 
-    const unlockAutoplay = () => {
-      if (el) {
-        if (el.paused && (el.srcObject || el.src)) {
-          el.play().catch(() => {});
-        }
-        if (el.muted && (el as any)._autoMuted) {
-          el.muted = false;
-          (el as any)._autoMuted = false;
-          setIsMuted(false);
-        }
+    const unlockAutoplay = (e: Event) => {
+      if (!el) return;
+      // Never override an explicit user pause/control interaction
+      const target = e.target as HTMLElement | null;
+      const isControl = Boolean(target?.closest?.('button, input, select, textarea, [data-ui-control]'));
+      if (el.paused && (el.srcObject || el.src) && (autoplayBlocked.current || (el as HTMLVideoElement & { _autoplayBlocked?: boolean })._autoplayBlocked) && !isControl) {
+        autoplayBlocked.current = false;
+        (el as HTMLVideoElement & { _autoplayBlocked?: boolean })._autoplayBlocked = false;
+        el.play().catch(() => {
+          autoplayBlocked.current = true;
+        });
+      }
+      if (el.muted && (el as HTMLVideoElement & { _autoMuted?: boolean })._autoMuted && !isControl) {
+        el.muted = false;
+        (el as HTMLVideoElement & { _autoMuted?: boolean })._autoMuted = false;
+        setIsMuted(false);
       }
     };
     window.addEventListener('click', unlockAutoplay, { passive: true });
@@ -101,6 +107,8 @@ export function useLocalVideo(){
   const clearMedia=useCallback(()=>{
     if(!videoElement)return;
     videoElement.pause();
+    (videoElement as HTMLVideoElement & { _userPaused?: boolean; _autoplayBlocked?: boolean })._userPaused = false;
+    (videoElement as HTMLVideoElement & { _userPaused?: boolean; _autoplayBlocked?: boolean })._autoplayBlocked = false;
     videoElement.removeAttribute('src');
     videoElement.srcObject=null;
     videoElement.load();
@@ -128,14 +136,21 @@ export function useLocalVideo(){
     }
     if(objectUrl.current){URL.revokeObjectURL(objectUrl.current);objectUrl.current=null;}
     videoElement.pause();
+    (videoElement as HTMLVideoElement & { _userPaused?: boolean; _autoplayBlocked?: boolean })._userPaused = false;
+    (videoElement as HTMLVideoElement & { _userPaused?: boolean; _autoplayBlocked?: boolean })._autoplayBlocked = false;
     videoElement.removeAttribute('src');
     streamRef.current=stream;
     videoElement.srcObject=stream;
     videoElement.play().catch(()=>{
-      // If browser blocks unmuted playback, try muted and unlock on user gesture
+      // If browser blocks unmuted playback, try muted and unlock on next non-control gesture
+      autoplayBlocked.current=true;
+      (videoElement as HTMLVideoElement & { _autoplayBlocked?: boolean })._autoplayBlocked = true;
       videoElement.muted=true;
-      (videoElement as any)._autoMuted = true;
-      videoElement.play().catch(e=>console.warn('Playback gesture needed:',e));
+      (videoElement as HTMLVideoElement & { _autoMuted?: boolean })._autoMuted = true;
+      videoElement.play().then(()=>{
+        autoplayBlocked.current=false;
+        (videoElement as HTMLVideoElement & { _autoplayBlocked?: boolean })._autoplayBlocked = false;
+      }).catch(e=>console.warn('Playback gesture needed:',e));
     });
     setFilename(name);
     setStatus('ready');
@@ -258,8 +273,16 @@ export function useLocalVideo(){
 
   const togglePlay=useCallback(()=>{
     if(!videoElement?.src&&!videoElement?.srcObject)return;
-    if(videoElement.paused)void videoElement.play().catch(()=>{setError('Playback could not start. Tap play again or choose a supported video.');setStatus('error');});
-    else videoElement.pause();
+    const va = videoElement as HTMLVideoElement & { _autoplayBlocked?: boolean; _userPaused?: boolean };
+    autoplayBlocked.current=false;
+    va._autoplayBlocked = false;
+    if(videoElement.paused){
+      va._userPaused = false;
+      void videoElement.play().catch(()=>{setError('Playback could not start. Tap play again or choose a supported video.');setStatus('error');});
+    }else{
+      va._userPaused = true;
+      videoElement.pause();
+    }
   },[videoElement]);
 
   const seek=useCallback((v:number)=>{

@@ -18,4 +18,6 @@ export type DarlingPreferences = {
     quality?: "Performance" | "Adaptive" | "Ultra";
     reducedMotion?: boolean;
     highRefresh?: boolean;
+    lightingPreset?: "Auto" | "Lights On" | "Dim" | "Movie Dark";
+    projectorBeam?: boolean;
 };

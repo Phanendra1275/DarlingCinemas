@@ -63,7 +63,8 @@ export function MobileJoystick({ moveRef, deadzone = 0.1 }: MobileJoystickProps)
     const rect = containerRef.current.getBoundingClientRect();
     const centerX = rect.left + rect.width / 2;
     const centerY = rect.top + rect.height / 2;
-    const maxRadius = rect.width / 2 - 14;
+    const thumbRadius = rect.width * 0.21;
+    const maxRadius = Math.max(20, rect.width / 2 - thumbRadius * 0.72);
     
     let dx = clientX - centerX;
     let dy = clientY - centerY;

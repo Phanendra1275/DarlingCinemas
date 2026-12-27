@@ -321,18 +321,22 @@ export class CinemaMultiplayer {
    * FEATURE C: Video Drift Correction for Guests
    */
   public syncVideoElement(video: HTMLVideoElement, isHost: boolean) {
-    if (!video) return;
-
-    if (isHost) {
-      // Host broadcasts playback status if changed
+    if (!video || isHost || !partyService.getActiveRoom()) {
       return;
     }
 
-    // When playing a live WebRTC MediaStream from host, keep it playing and never seek
+    const va = video as HTMLVideoElement & { _userPaused?: boolean; _autoMuted?: boolean };
+
+    // When playing a live WebRTC MediaStream from host, follow host play/pause and respect local pause
     if (video.srcObject instanceof MediaStream) {
-      if (video.paused) {
+      if (this.activePlayback && !this.activePlayback.playing) {
+        if (!video.paused) video.pause();
+        return;
+      }
+      if (video.paused && !va._userPaused) {
         video.play().catch(() => {
           video.muted = true;
+          va._autoMuted = true;
           video.play().catch(() => {});
         });
       }
@@ -359,11 +363,11 @@ export class CinemaMultiplayer {
       video.playbackRate = rate;
     }
 
-    // Match playing/paused state
-    if (playing && video.paused) {
+    // Match playing/paused state (respect explicit local pause)
+    if (playing && video.paused && !va._userPaused) {
       video.play().catch(() => {
         video.muted = true;
-        (video as any)._autoMuted = true;
+        va._autoMuted = true;
         video.play().catch(() => {});
       });
     } else if (!playing && !video.paused) {
