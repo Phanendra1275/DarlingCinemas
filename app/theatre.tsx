@@ -1,12 +1,34 @@
 "use client";
 import {useEffect,useRef} from 'react';
 import * as T from 'three';
-import {buildCinema,createAvatar,floorHeight,seats,SCREEN,THEATRE_CONFIG,createSnacks} from './cinema-scene';
+import {
+  buildCinema,
+  createAvatar,
+  createCurvedScreenGeometry,
+  floorHeight,
+  seats,
+  SCREEN,
+  RISER_STARTS,
+  SEAT_HALF_W,
+  WING_FLOOR_Y,
+  WING_OBSTACLES,
+  SIDE_PORTAL_Z,
+  SIDE_PORTAL_HALF_W,
+  HALL_WALL_X,
+  CAFE_BOUNDS,
+  WC_BOUNDS,
+  createSnacks,
+  type SnackItem,
+} from './cinema-scene';
 import type { PartyMember, PartyReaction } from '../hooks/use-watch-party';
 import { CinemaMultiplayer } from '../src/cinema/CinemaMultiplayer';
 import { partyService } from '../src/services/partyService';
 
 export type LightingPreset = 'Auto' | 'Lights On' | 'Dim' | 'Movie Dark';
+export type DisplayMode = 'Vision HDR' | 'Q-Luxon HDR' | 'Reference DCI' | 'Vivid LED';
+export type AudioMode = 'Spatial 3D' | 'Dialogue' | 'Night Mode' | 'Stereo';
+export type ScreenFitMode = 'fit' | 'fill';
+export type TheatreZone = 'hall' | 'cafe' | 'restrooms' | 'lounge';
 
 export type CameraSettings={
   fov:number;distance:number;height:number;pitch:number;targetHeight:number;
@@ -17,9 +39,9 @@ export type CameraSettings={
 };
 
 export const defaultCamera:CameraSettings={
-  fov:62,distance:3.2,height:.65,pitch:.04,targetHeight:1.35,sideOffset:0,damping:6.5,sensitivity:.003,
-  heroX:5.4,heroY:3.55,heroZ:7.6,
-  targetX:-0.25,targetY:2.25,targetZ:-4.9,
+  fov:64,distance:3.1,height:.64,pitch:.04,targetHeight:1.35,sideOffset:0,damping:6.5,sensitivity:.003,
+  heroX:-5.4,heroY:4.35,heroZ:14.2,
+  targetX:0.8,targetY:2.85,targetZ:-4.8,
   yaw:0,collisionDistance:.18
 };
 
@@ -46,6 +68,9 @@ export type TheatreProps={
   isTouch?:boolean;
   isLanding?:boolean;
   lightingPreset?:LightingPreset;
+  displayMode?:DisplayMode;
+  audioMode?:AudioMode;
+  screenFitMode?:ScreenFitMode;
   occupiedSeats?:Record<string,{name:string;isMe:boolean;color:string}>;
   localReaction?:{emoji:string;id:string}|null;
   walk?:number;
@@ -56,6 +81,10 @@ export type TheatreProps={
   reducedMotion?:boolean;
   highRefresh?:boolean;
   destination?:{id:string;request:number}|null;
+  reservedSeat?:string|null;
+  snackOrder?:{item:SnackItem;id:number}|null;
+  faucetOn?:boolean;
+  onZoneChange?:(zone:TheatreZone)=>void;
   onRouteCancel?:()=>void;
   onServiceState?:(state:string)=>void;
   onPlayerPresence?:(presence: { position: { x: number; y: number; z: number }; rotation: number; isWalking: boolean }) => void;
@@ -139,11 +168,28 @@ export default function Theatre(props:TheatreProps){
     const camera=new T.PerspectiveCamera(62,1,.12,60);
     camera.position.set(defaultCamera.heroX, defaultCamera.heroY, defaultCamera.heroZ);
 
+    // Cinema-grade procedural hall impulse response for damped auditorium acoustics (~0.42s RT60)
+    const createHallImpulse = (ctx: BaseAudioContext, seconds = 0.42, decay = 3.2) => {
+      const len = Math.floor(ctx.sampleRate * seconds);
+      const buf = ctx.createBuffer(2, len, ctx.sampleRate);
+      let seed = 1337;
+      const rand = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646 * 2 - 1; };
+      for (let ch = 0; ch < 2; ch++) {
+        const data = buf.getChannelData(ch);
+        for (let i = 0; i < len; i++) {
+          const env = Math.pow(1 - i / len, decay);
+          data[i] = rand() * env * (i < 60 ? i / 60 : 1);
+        }
+      }
+      return buf;
+    };
+
     const listener=new T.AudioListener();
     camera.add(listener);
     const speakers: { audio: T.PositionalAudio, role: string }[] = [];
     const createSpeaker = (x:number, y:number, z:number, refD:number, roll:number, cone?:[number,number,number], role:string='main') => {
       const audio = new T.PositionalAudio(listener);
+      audio.panner.panningModel = 'HRTF';
       audio.setRefDistance(refD);
       audio.setRolloffFactor(roll);
       audio.setDistanceModel('exponential');
@@ -152,12 +198,17 @@ export default function Theatre(props:TheatreProps){
       scene.add(audio);
       speakers.push({audio, role});
     };
-    createSpeaker(0, 2, 0, 12, 1, [180, 230, 0.1], 'center');
-    createSpeaker(-6.5, 3, 12, 8, 2, undefined, 'surround');
-    createSpeaker(6.5, 3, 12, 8, 2, undefined, 'surround');
-    createSpeaker(0, 0.1, 1, 15, 0.8, undefined, 'lfe');
+    // 8 virtual positional speakers wrapping the 22m hall (Front L/C/R, Side L/R, Rear L/R, LFE sub)
+    createSpeaker(-5.6, 3.8, -5.2, 14, 0.9, [160, 220, 0.25], 'front');
+    createSpeaker(0, 3.8, -5.4, 16, 0.85, [150, 210, 0.2], 'center');
+    createSpeaker(5.6, 3.8, -5.2, 14, 0.9, [160, 220, 0.25], 'front');
+    createSpeaker(-10.2, 3.2, 4.0, 10, 1.4, undefined, 'surround');
+    createSpeaker(10.2, 3.2, 4.0, 10, 1.4, undefined, 'surround');
+    createSpeaker(-7.8, 3.6, 13.5, 10, 1.5, undefined, 'rear');
+    createSpeaker(7.8, 3.6, 13.5, 10, 1.5, undefined, 'rear');
+    createSpeaker(0, 0.3, -4.5, 18, 0.65, undefined, 'lfe');
 
-    const player=new T.Vector3(6.45,.32,5.9),velocity=new T.Vector2(),desired=new T.Vector3(),focus=new T.Vector3(),direction=new T.Vector3(),orbitRay=new T.Raycaster(),hoverRay=new T.Raycaster();
+    const player=new T.Vector3(8.5,0,-1.2),velocity=new T.Vector2(),desired=new T.Vector3(),focus=new T.Vector3(),direction=new T.Vector3(),orbitRay=new T.Raycaster(),hoverRay=new T.Raycaster();
     let overview=true,yaw=0,pitch=defaultCamera.pitch,distance=defaultCamera.distance,lastSeat:string|null=null,lastNearby:string|null=null,lastReset=latest.current.reset,lastWalk=latest.current.walk,lastDpr=0,lastFov=0,elapsed=0;
     let hoveredSeatId:string|null=null;
     let lastHoverEmit=0;
@@ -166,13 +217,91 @@ export default function Theatre(props:TheatreProps){
     const keys=new Set<string>();
 
     let video:HTMLVideoElement|null=null,texture:T.VideoTexture|null=null,lastVideoSrc:unknown=null;
-    const videoMaterial=new T.MeshBasicMaterial({toneMapped:false});
-    const videoMesh=new T.Mesh(new T.PlaneGeometry(SCREEN.width,SCREEN.height),videoMaterial);
-    videoMesh.position.z=.03;
+    const qluxonUniforms = {
+      uMap: { value: null as T.Texture | null },
+      uContrast: { value: 1.12 },
+      uSaturation: { value: 1.1 },
+      uBlackFloor: { value: 0.006 },
+      uExposure: { value: 1.05 },
+      uDynamicVision: { value: 0.0 },
+      uSceneLuma: { value: 0.35 },
+      uCameraDist: { value: 8.0 },
+      uAspect: { value: new T.Vector2(SCREEN.width, SCREEN.height) },
+      uVideoScale: { value: new T.Vector2(1, 1) },
+    };
+    const videoMaterial = new T.ShaderMaterial({
+      uniforms: qluxonUniforms,
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D uMap;
+        uniform float uContrast;
+        uniform float uSaturation;
+        uniform float uBlackFloor;
+        uniform float uExposure;
+        uniform float uDynamicVision;
+        uniform float uSceneLuma;
+        uniform float uCameraDist;
+        uniform vec2 uAspect;
+        uniform vec2 uVideoScale;
+        varying vec2 vUv;
+
+        // Soft ACES-inspired highlight roll-off to preserve sky & neon detail
+        vec3 highlightRolloff(vec3 x) {
+          return (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
+        }
+
+        void main() {
+          // Aspect-preserving UV mapping directly on the curved Q-Luxon wall
+          vec2 vidUv = (vUv - 0.5) / max(uVideoScale, vec2(0.001)) + 0.5;
+          if (vidUv.x < 0.0 || vidUv.x > 1.0 || vidUv.y < 0.0 || vidUv.y > 1.0) {
+            gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+            return;
+          }
+          vec3 col = texture2D(uMap, vidUv).rgb;
+          // True-black MicroLED floor crush for infinite Q-Luxon contrast
+          col = max(vec3(0.0), (col - vec3(uBlackFloor)) / max(0.001, 1.0 - uBlackFloor));
+
+          // Scene-adaptive Dynamic Vision HDR tone mapping
+          if (uDynamicVision > 0.01) {
+            float darkScene = smoothstep(0.32, 0.08, uSceneLuma);
+            // Lift dark shadow detail gently in night scenes without raising true zero black
+            vec3 lifted = pow(max(col, vec3(0.0)), vec3(mix(1.0, 0.84, darkScene)));
+            float brightBoost = mix(1.08, 1.24, darkScene);
+            vec3 hdr = highlightRolloff(lifted * brightBoost * 1.12);
+            col = mix(col, clamp(hdr * 1.04, 0.0, 1.0), uDynamicVision);
+          }
+
+          // Gentle HDR highlight-preserving S-curve contrast
+          col = clamp(col * uExposure, 0.0, 1.0);
+          vec3 curved = mix(col, pow(max(col, vec3(0.0)), vec3(uContrast)), 0.85);
+          // Balanced luminance-preserving wide-gamut saturation
+          float luma = dot(curved, vec3(0.2126, 0.7152, 0.0722));
+          vec3 graded = clamp(mix(vec3(luma), curved, uSaturation), 0.0, 1.0);
+          // Subtle close-up direct-view LED pitch shimmer (< 3.8m only; pure glass from all seats)
+          float pitchMix = smoothstep(3.8, 1.4, uCameraDist);
+          if (pitchMix > 0.001) {
+            vec2 px = vidUv * uAspect * 120.0;
+            float gridX = 0.94 + 0.06 * sin(px.x * 6.2831853);
+            float gridY = 0.94 + 0.06 * sin(px.y * 6.2831853);
+            graded *= mix(1.0, gridX * gridY, pitchMix * 0.42);
+          }
+          gl_FragColor = vec4(graded, 1.0);
+        }
+      `,
+      toneMapped: false,
+    });
+    const videoMesh=new T.Mesh(createCurvedScreenGeometry(SCREEN.width,SCREEN.height,-0.06,64,12),videoMaterial);
+    videoMesh.position.z=0;
     videoMesh.visible=false;
     room.screen.add(videoMesh);
 
-    const lightCfgDefault = {samplingFPS:6,blendWithWhite:.15,minLuminance:.02,intensityMul:32,attack:6.0,release:2.5};
+    const lightCfgDefault = {samplingFPS:8,blendWithWhite:.12,minLuminance:.02,intensityMul:34,attack:8.0,release:3.5};
     const sample=document.createElement('canvas');sample.width=24;sample.height=14;
     const context=sample.getContext('2d',{willReadFrequently:true});
     let sampled=0,sampleFailed=false;
@@ -181,13 +310,43 @@ export default function Theatre(props:TheatreProps){
     let iL=4.5,iC=7.5,iR=4.5;
 
     let route:T.Vector3[]=[];let destinationRequest=0;let routeSeat:string|null=null;
-    let lastService=0,serviceStarted=0;
+    let lastService=0,serviceStarted=0,lastSnackOrderId=0;
+    let currentZone:TheatreZone='hall';
+    let faucetGainNode:GainNode|null=null;
+    let faucetNoiseNode:AudioBufferSourceNode|null=null;
     const server=createAvatar('#d8dee9');server.root.visible=false;scene.add(server.root);
-    const snacks=createSnacks();snacks.visible=false;scene.add(snacks);
+    let snacks=createSnacks('popcorn');snacks.visible=false;scene.add(snacks);
 
     const startWalk=()=>{if(overview){overview=false;latest.current.onWalk?.();}};
     function blocked(x:number,z:number){
-      return (z>14.1&&x>-2.5&&x<4.6)||(z>9.7&&z<10.3&&x<5.6)||seats.some(s=>Math.abs(x-s.position.x)<1.19&&z>s.position.z-1.55&&z<s.position.z+1.17);
+      if(Math.abs(x) < HALL_WALL_X - 0.35){
+        return seats.some(s => Math.abs(x - s.position.x) < 0.56 && z > s.position.z - 0.52 && z < s.position.z + 0.52);
+      }
+      const r = 0.32;
+      return WING_OBSTACLES.some(b => x > b.minX - r && x < b.maxX + r && z > b.minZ - r && z < b.maxZ + r);
+    }
+    function isWalkable(x:number,z:number){
+      // Side exit doorway portals at x = ±11.0, z = -2.55
+      if(Math.abs(x) >= HALL_WALL_X - 0.45 && Math.abs(x) <= HALL_WALL_X + 0.45){
+        return Math.abs(z - SIDE_PORTAL_Z) < SIDE_PORTAL_HALF_W - 0.32;
+      }
+      // Inside main Q-Luxon auditorium (closed rear wall at z = 16.0)
+      if(Math.abs(x) < HALL_WALL_X - 0.45){
+        return z >= -3.35 && z <= 14.9 && !blocked(x, z);
+      }
+      // Inside West Café & Lounge Wing (left exit)
+      if(x < -HALL_WALL_X){
+        return x >= CAFE_BOUNDS.minX + 0.5 && z >= CAFE_BOUNDS.minZ + 0.5 && z <= CAFE_BOUNDS.maxZ - 0.5 && !blocked(x, z);
+      }
+      // Inside East Detailed Restrooms Suite (right exit)
+      return x <= WC_BOUNDS.maxX - 0.5 && z >= WC_BOUNDS.minZ + 0.5 && z <= WC_BOUNDS.maxZ - 0.5 && !blocked(x, z);
+    }
+    function getZone(x:number,z:number):TheatreZone{
+      if(x < -HALL_WALL_X){
+        return z > 2.0 ? 'lounge' : 'cafe';
+      }
+      if(x > HALL_WALL_X) return 'restrooms';
+      return 'hall';
     }
 
     const pickSeat=(clientX:number,clientY:number)=>{
@@ -364,7 +523,7 @@ export default function Theatre(props:TheatreProps){
       renderer.shadowMap.enabled=!p.lite;
       if(dpr!==lastDpr){renderer.setPixelRatio(dpr);lastDpr=dpr;resize();}
 
-      const baseFov=p.zoom&&p.seat?42:cfg.fov;
+      const baseFov=p.zoom&&p.seat?38:cfg.fov;
       const aspect=camera.aspect||1;
       const fov=aspect<1?Math.min(92,baseFov/Math.pow(aspect,0.35)):baseFov;
       if(Math.abs(fov-lastFov)>0.05){camera.fov=fov;camera.updateProjectionMatrix();lastFov=fov;}
@@ -385,22 +544,77 @@ export default function Theatre(props:TheatreProps){
       nameMat.opacity=T.MathUtils.lerp(nameMat.opacity,(p.seat||p.isLanding)?0:1,blend);
       avatar.jacket.color.set(p.jacket??'#cfd6e0');
 
-      if(p.reset!==lastReset){lastReset=p.reset;overview=true;player.set(6.45,.32,5.9);yaw=0;pitch=cfg.pitch;distance=cfg.distance;velocity.set(0,0);}
+      if(p.reset!==lastReset){lastReset=p.reset;overview=true;player.set(8.5,0,-1.2);yaw=0;pitch=cfg.pitch;distance=cfg.distance;velocity.set(0,0);}
       if(p.walk!==lastWalk){lastWalk=p.walk;startWalk();}
       if(p.seat!==lastSeat){
         if(p.seat){overview=false;velocity.set(0,0);yaw=0;pitch=0;}
-        else if(lastSeat){const s=seats.find(s=>s.id===lastSeat)!;player.copy(s.interactionPoint);player.z-=.12;overview=false;pitch=cfg.pitch;}
+        else if(lastSeat){const s=seats.find(s=>s.id===lastSeat)!;player.copy(s.interactionPoint);overview=false;pitch=cfg.pitch;}
         lastSeat=p.seat;
       }
       if(p.destination&&p.destination.request!==destinationRequest){
         destinationRequest=p.destination.request;
-        const dest=seats.find(s=>s.id===p.destination!.id)??{id:'CANTEEN',interactionPoint:new T.Vector3(1,THEATRE_CONFIG.riserHeight,12.8)};
-        const side=player.x<0?-6.75:6.75;
-        route=[new T.Vector3(side,0,player.z),new T.Vector3(side,0,dest.interactionPoint.z),dest.interactionPoint.clone()];
-        routeSeat=dest.id;
+        const rawId=p.destination.id;
+        const seatMatch=seats.find(s=>s.id===rawId);
+        const nearestAisleX = player.x < 0 ? -8.6 : 8.6;
+        const toHallFront = Math.abs(player.x) <= HALL_WALL_X
+          ? [
+              new T.Vector3(nearestAisleX, floorHeight(player.z, nearestAisleX), player.z),
+              new T.Vector3(nearestAisleX, WING_FLOOR_Y, SIDE_PORTAL_Z),
+            ]
+          : [];
+        const exitToHall = player.x < -HALL_WALL_X
+          ? [new T.Vector3(-12.2,WING_FLOOR_Y,SIDE_PORTAL_Z), new T.Vector3(-8.6,WING_FLOOR_Y,SIDE_PORTAL_Z)]
+          : player.x > HALL_WALL_X
+          ? [new T.Vector3(12.0,WING_FLOOR_Y,-4.35), new T.Vector3(12.0,WING_FLOOR_Y,SIDE_PORTAL_Z), new T.Vector3(8.6,WING_FLOOR_Y,SIDE_PORTAL_Z)]
+          : toHallFront;
+        const fromSideX = exitToHall.length ? exitToHall[exitToHall.length - 1].x : player.x;
+        if(rawId==='CAFE'||rawId==='CANTEEN'){
+          const enterCafe = [new T.Vector3(-8.6,WING_FLOOR_Y,SIDE_PORTAL_Z), new T.Vector3(-12.2,WING_FLOOR_Y,SIDE_PORTAL_Z), new T.Vector3(-14.95,WING_FLOOR_Y,-1.7)];
+          route = player.x < -HALL_WALL_X
+            ? [new T.Vector3(-14.95,WING_FLOOR_Y,-1.7)]
+            : [...exitToHall, ...(fromSideX > 0 ? [new T.Vector3(0,WING_FLOOR_Y,SIDE_PORTAL_Z)] : []), ...enterCafe];
+          routeSeat='CAFE';
+        }else if(rawId==='LOUNGE'){
+          const enterLounge = [new T.Vector3(-8.6,WING_FLOOR_Y,SIDE_PORTAL_Z), new T.Vector3(-12.2,WING_FLOOR_Y,SIDE_PORTAL_Z), new T.Vector3(-13.6,WING_FLOOR_Y,-2.7)];
+          route = player.x < -HALL_WALL_X
+            ? [new T.Vector3(-13.6,WING_FLOOR_Y,-2.7)]
+            : [...exitToHall, ...(fromSideX > 0 ? [new T.Vector3(0,WING_FLOOR_Y,SIDE_PORTAL_Z)] : []), ...enterLounge];
+          routeSeat='LOUNGE';
+        }else if(rawId==='RESTROOMS'){
+          const enterWc = [new T.Vector3(8.6,WING_FLOOR_Y,SIDE_PORTAL_Z), new T.Vector3(12.0,WING_FLOOR_Y,SIDE_PORTAL_Z), new T.Vector3(12.1,WING_FLOOR_Y,-4.35), new T.Vector3(15.65,WING_FLOOR_Y,-4.05)];
+          route = player.x > HALL_WALL_X
+            ? [new T.Vector3(12.1,WING_FLOOR_Y,-4.35), new T.Vector3(15.65,WING_FLOOR_Y,-4.05)]
+            : [...exitToHall, ...(fromSideX < 0 ? [new T.Vector3(0,WING_FLOOR_Y,SIDE_PORTAL_Z)] : []), ...enterWc];
+          routeSeat='RESTROOMS';
+        }else if(seatMatch){
+          const aisleX = Math.abs(player.x) > HALL_WALL_X ? fromSideX : nearestAisleX;
+          route = [
+            ...(Math.abs(player.x) > HALL_WALL_X ? exitToHall : [new T.Vector3(aisleX, floorHeight(player.z, aisleX), player.z)]),
+            new T.Vector3(aisleX, floorHeight(seatMatch.interactionPoint.z, aisleX), seatMatch.interactionPoint.z),
+            seatMatch.interactionPoint.clone(),
+          ];
+          routeSeat=seatMatch.id;
+        }
         startWalk();
       }else if(!p.destination&&routeSeat){
         route=[];routeSeat=null;
+      }
+      if(p.snackOrder && p.snackOrder.id !== lastSnackOrderId){
+        lastSnackOrderId = p.snackOrder.id;
+        scene.remove(snacks);
+        snacks.traverse(o=>{if(o instanceof T.Mesh){o.geometry.dispose();if(o.material instanceof T.Material)o.material.dispose();}});
+        snacks = createSnacks(p.snackOrder.item);
+        const targetSeat = seats.find(s=>s.id===(p.seat??p.reservedSeat));
+        if(targetSeat){
+          snacks.scale.setScalar(0.55);
+          snacks.position.set(targetSeat.position.x+.44,targetSeat.position.y+0.66,targetSeat.position.z-.18);
+          snacks.visible = true;
+        }else{
+          snacks.scale.setScalar(0.65);
+          snacks.position.set(-16.5, 1.15, -1.7);
+          snacks.visible = true;
+        }
+        scene.add(snacks);
       }
       if(p.service&&p.service!==lastService){lastService=p.service;serviceStarted=t;server.root.visible=true;p.onServiceState?.('Server on the way');}
       if(serviceStarted){
@@ -413,7 +627,7 @@ export default function Theatre(props:TheatreProps){
         if(elapsedService>6){
           server.root.visible=false;serviceStarted=0;
           p.onServiceState?.('Order delivered');
-          if(ss){snacks.position.set(ss.position.x+.8,ss.position.y+1.07,ss.position.z-.3);snacks.visible=true;}
+          if(ss){snacks.scale.setScalar(0.55);snacks.position.set(ss.position.x+.44,ss.position.y+0.66,ss.position.z-.18);snacks.visible=true;}
         }
       }
 
@@ -421,13 +635,13 @@ export default function Theatre(props:TheatreProps){
       let isMoving = false;
       if(p.isLanding){
         avatar.root.visible=false;
-        const drift=p.reducedMotion?0:Math.sin(elapsed*0.22)*1.6;
-        const lift=p.reducedMotion?0:Math.cos(elapsed*0.18)*0.16;
-        desired.set(cfg.heroX*0.55+drift, cfg.heroY+lift, cfg.heroZ+0.6);
-        focus.set(0, 2.55, -4.92);
+        const drift=p.reducedMotion?0:Math.sin(elapsed*0.18)*1.15;
+        const lift=p.reducedMotion?0:Math.cos(elapsed*0.15)*0.15;
+        desired.set(cfg.heroX+drift, cfg.heroY+lift, cfg.heroZ);
+        focus.set(cfg.targetX, cfg.targetY, cfg.targetZ);
       }else if(selected){
         avatar.root.position.lerp(selected.sitPosition,blend);
-        avatar.root.rotation.y=0;
+        avatar.root.rotation.y=selected.sitRotation;
         avatar.legs.forEach(l=>l.rotation.x=T.MathUtils.lerp(l.rotation.x,1.4,blend));
         avatar.knees.forEach(k=>k.rotation.x=T.MathUtils.lerp(k.rotation.x,-1.4,blend));
         avatar.arms.forEach(a=>a.rotation.x=-.35);
@@ -435,7 +649,8 @@ export default function Theatre(props:TheatreProps){
         focus.copy(selected.cameraTarget);
         focus.x+=Math.sin(yaw)*4;
         focus.y-=pitch*4;
-        avatar.root.visible=camera.position.distanceTo(selected.cameraPosition)>.8;
+        // Always hide local avatar while seated so your head never blocks the screen
+        avatar.root.visible=false;
       }else{
         avatar.root.visible=true;
         avatar.knees.forEach(k=>k.rotation.x=T.MathUtils.lerp(k.rotation.x,0,blend));
@@ -452,22 +667,28 @@ export default function Theatre(props:TheatreProps){
         if(route.length&&!p.blocked){
           const waypoint=route[0];
           const dx=waypoint.x-player.x,dz=waypoint.z-player.z,d=Math.hypot(dx,dz);
-          if(d<.09){
+          if(d<.18){
             route.shift();
             if(!route.length&&routeSeat){
-              if(routeSeat==='CANTEEN'){yaw=Math.PI;p.onRouteCancel?.();}
+              if(routeSeat==='CAFE'){yaw=Math.PI/2;p.onRouteCancel?.();}
+              else if(routeSeat==='RESTROOMS'){yaw=0;p.onRouteCancel?.();}
+              else if(routeSeat==='LOUNGE'){yaw=0;p.onRouteCancel?.();}
               else p.onSeat?.(routeSeat);
               routeSeat=null;
             }
-          }else velocity.set(dx/d*2.6,dz/d*2.6);
+          }else velocity.set(dx/d*2.85,dz/d*2.85);
         }
-        const nx=T.MathUtils.clamp(player.x+velocity.x*dt,-7.05,7.05);
-        const nz=T.MathUtils.clamp(player.z+velocity.y*dt,-5.5,16.4);
-        if(!blocked(nx,player.z))player.x=nx;
-        const riserZ=seats[5].position.z-2.1;
-        const crossesRiser=Math.abs(player.x)<5.85&&((player.z<riserZ&&nz>=riserZ)||(player.z>=riserZ&&nz<riserZ));
-        if(!blocked(player.x,nz)&&!crossesRiser)player.z=nz;
+        const nx=player.x+velocity.x*dt;
+        const nz=player.z+velocity.y*dt;
+        if(route.length || isWalkable(nx,player.z)) player.x=T.MathUtils.clamp(nx,CAFE_BOUNDS.minX+0.5,WC_BOUNDS.maxX-0.5);
+        const crossesRiser = Math.abs(player.x) < SEAT_HALF_W && RISER_STARTS.some(rz => (player.z < rz && nz >= rz) || (player.z >= rz && nz < rz));
+        if((route.length || isWalkable(player.x,nz)) && !crossesRiser) player.z=T.MathUtils.clamp(nz,CAFE_BOUNDS.minZ+0.5,14.9);
         player.y=floorHeight(player.z,player.x);
+        const nextZone = getZone(player.x, player.z);
+        if(nextZone !== currentZone){
+          currentZone = nextZone;
+          p.onZoneChange?.(nextZone);
+        }
         avatar.root.position.copy(player);
         const speed=velocity.length();
         isMoving = speed > 0.1;
@@ -478,24 +699,28 @@ export default function Theatre(props:TheatreProps){
         avatar.arms.forEach((a,i)=>a.rotation.x=Math.sin(elapsed*8+i*Math.PI)*Math.min(speed*.25,.6));
         avatar.legs.forEach((l,i)=>l.rotation.x=Math.sin(elapsed*8+i*Math.PI+Math.PI)*Math.min(speed*.22,.55));
         let nearest:string|null=null,best=1.3;
-        for(const s of seats){const d=player.distanceTo(s.interactionPoint);if(d<best){best=d;nearest=s.id;}}
+        if(currentZone==='hall'){
+          for(const s of seats){const d=player.distanceTo(s.interactionPoint);if(d<best){best=d;nearest=s.id;}}
+        }
         if(nearest!==lastNearby){lastNearby=nearest;p.onNearbySeat?.(nearest);}
         if(overview){
           desired.set(cfg.heroX,cfg.heroY,cfg.heroZ);
           focus.set(cfg.targetX,cfg.targetY,cfg.targetZ);
         }else{
+          const zoneMaxDist = currentZone==='restrooms' ? 1.95 : currentZone==='hall' ? distance : Math.min(distance, 2.7);
           focus.copy(player);focus.y+=cfg.targetHeight;
           desired.copy(focus);
-          desired.x+=Math.sin(yaw)*distance+Math.cos(yaw)*cfg.sideOffset;
-          desired.z+=Math.cos(yaw)*distance-Math.sin(yaw)*cfg.sideOffset;
-          desired.y+=cfg.height+Math.sin(pitch)*distance;
+          desired.x+=Math.sin(yaw)*zoneMaxDist+Math.cos(yaw)*cfg.sideOffset;
+          desired.z+=Math.cos(yaw)*zoneMaxDist-Math.sin(yaw)*cfg.sideOffset;
+          desired.y+=cfg.height+Math.sin(pitch)*zoneMaxDist;
           direction.copy(desired).sub(focus);
           const max=direction.length();
           orbitRay.set(focus,direction.normalize());
           orbitRay.far=max;
           const hits=orbitRay.intersectObjects([...room.collision,...room.chairs],true);
           if(hits.length&&hits[0].distance<max)desired.copy(focus).addScaledVector(direction,Math.max(.35,hits[0].distance-cfg.collisionDistance));
-          desired.y=Math.max(floorHeight(desired.z,desired.x)+.5,Math.min(desired.y,5.25));
+          const maxCeil = currentZone==='hall' ? 7.6 : currentZone==='restrooms' ? WC_BOUNDS.ceilH - 0.3 : CAFE_BOUNDS.ceilH - 0.3;
+          desired.y=Math.max(floorHeight(desired.z,desired.x)+.5,Math.min(desired.y,maxCeil));
         }
       }
       camera.position.lerp(desired,blend);
@@ -510,9 +735,10 @@ export default function Theatre(props:TheatreProps){
         let targetOp = 0;
         if(!p.isLanding){
           if(p.seat === s.id){hm.color.lerp(haloActive, haloLerp); targetOp = 0.55;}
+          else if(p.reservedSeat === s.id){hm.color.lerp(haloAmber, haloLerp); targetOp = 0.42 + Math.sin(elapsed*3.2)*0.12;}
           else if(hoveredSeatId === s.id){hm.color.lerp(occ && !occ.isMe ? haloAmber : haloCyan, haloLerp); targetOp = 0.65;}
           else if(lastNearby === s.id){hm.color.lerp(haloCyan, haloLerp); targetOp = 0.35 + Math.sin(elapsed*4)*0.12;}
-          else if(occ && !occ.isMe){hm.color.lerp(haloAmber, haloLerp); targetOp = 0.28;}
+          else if(occ && !occ.isMe && occ.name !== 'Audience Guest'){hm.color.lerp(haloAmber, haloLerp); targetOp = 0.28;}
         }
         hm.opacity = T.MathUtils.lerp(hm.opacity, targetOp, haloLerp);
       }
@@ -558,7 +784,8 @@ export default function Theatre(props:TheatreProps){
         }
       }
 
-      const localState = selected ? 'seated' : (isMoving ? 'walking' : 'standing');
+      const localState: 'seated' | 'walking' | 'standing' | 'cafe' | 'restroom' | 'lounge' =
+        selected ? 'seated' : (isMoving ? 'walking' : (currentZone === 'cafe' ? 'cafe' : currentZone === 'restrooms' ? 'restroom' : currentZone === 'lounge' ? 'lounge' : 'standing'));
       multiplayer.update(dt, elapsed, player, avatar.root.rotation.y, pitch, localState);
       if (video) multiplayer.syncVideoElement(video, latest.current.isHost ?? false);
 
@@ -569,16 +796,30 @@ export default function Theatre(props:TheatreProps){
         lastVideoSrc=currentSrc;
         texture=video?new T.VideoTexture(video):null;
         if(texture){
-          texture.colorSpace=T.SRGBColorSpace;
+          texture.colorSpace=T.NoColorSpace;
           texture.minFilter=T.LinearFilter;
           texture.magFilter=T.LinearFilter;
           texture.generateMipmaps=false;
         }
-        videoMaterial.map=texture;
-        videoMaterial.needsUpdate=true;
+        qluxonUniforms.uMap.value=texture;
         sampleFailed=false;
         if(video){
-          const vAny = video as HTMLVideoElement & { _spatialSource?: AudioNode; _audioNodes?: {center: AudioNode; surround: AudioNode; lfe: AudioNode} };
+          type AudioNodesBundle = {
+            front: AudioNode;
+            center: AudioNode;
+            surround: AudioNode;
+            rear: AudioNode;
+            lfe: AudioNode;
+            comp: DynamicsCompressorNode;
+            doorFilter: BiquadFilterNode;
+            dialogue: BiquadFilterNode;
+            clarity: BiquadFilterNode;
+            lfeGain: GainNode;
+            reverbGain: GainNode;
+            surroundGain: GainNode;
+            rearGain: GainNode;
+          };
+          const vAny = video as HTMLVideoElement & { _spatialSource?: AudioNode; _audioNodes?: AudioNodesBundle };
           if(!vAny._spatialSource){
             try{
               const ctx=listener.context;
@@ -588,16 +829,66 @@ export default function Theatre(props:TheatreProps){
                   ? ctx.createMediaStreamSource(stream)
                   : ctx.createMediaElementSource(video);
                 vAny._spatialSource=src;
-                const clarityEQ=ctx.createBiquadFilter();clarityEQ.type='highshelf';clarityEQ.frequency.value=3000;clarityEQ.gain.value=4;
-                const surroundDelay=ctx.createDelay();surroundDelay.delayTime.value=0.035;
-                const surroundFilter=ctx.createBiquadFilter();surroundFilter.type='highpass';surroundFilter.frequency.value=400;
-                const surroundGain=ctx.createGain();surroundGain.gain.value=0.25;
-                const lfeFilter=ctx.createBiquadFilter();lfeFilter.type='lowpass';lfeFilter.frequency.value=120;
-                const lfeGain=ctx.createGain();lfeGain.gain.value=0.6;
-                src.connect(clarityEQ);
-                src.connect(surroundDelay);surroundDelay.connect(surroundFilter);surroundFilter.connect(surroundGain);
-                src.connect(lfeFilter);lfeFilter.connect(lfeGain);
-                vAny._audioNodes={center:clarityEQ,surround:surroundGain,lfe:lfeGain};
+
+                // Cinema mastering dynamics compressor / limiter + acoustic door low-pass muffle
+                const comp=ctx.createDynamicsCompressor();
+                comp.threshold.value=-18; comp.knee.value=14; comp.ratio.value=3.5; comp.attack.value=0.008; comp.release.value=0.18;
+                const doorFilter=ctx.createBiquadFilter();
+                doorFilter.type='lowpass'; doorFilter.frequency.value=20000; doorFilter.Q.value=0.7;
+                src.connect(comp);
+                comp.connect(doorFilter);
+
+                // Dialogue presence band (~2.6kHz) + airy high-end clarity shelf
+                const dialogue=ctx.createBiquadFilter();dialogue.type='peaking';dialogue.frequency.value=2600;dialogue.Q.value=0.9;dialogue.gain.value=2.5;
+                const clarity=ctx.createBiquadFilter();clarity.type='highshelf';clarity.frequency.value=4800;clarity.gain.value=2.5;
+                doorFilter.connect(dialogue);
+                dialogue.connect(clarity);
+
+                // Front stereo L/R clean feed
+                const frontGain=ctx.createGain();frontGain.gain.value=0.85;
+                doorFilter.connect(frontGain);
+
+                // Procedural hall convolution reverb feeding surround ambience
+                const reverb=ctx.createConvolver();
+                reverb.buffer=createHallImpulse(ctx, 0.42, 3.2);
+                const reverbHP=ctx.createBiquadFilter();reverbHP.type='highpass';reverbHP.frequency.value=320;
+                const reverbGain=ctx.createGain();reverbGain.gain.value=0.26;
+                doorFilter.connect(reverb); reverb.connect(reverbHP); reverbHP.connect(reverbGain);
+
+                // Side surround subtle Haas delay + bandpass
+                const sideDelay=ctx.createDelay();sideDelay.delayTime.value=0.028;
+                const sideHP=ctx.createBiquadFilter();sideHP.type='highpass';sideHP.frequency.value=380;
+                const surroundGain=ctx.createGain();surroundGain.gain.value=0.3;
+                doorFilter.connect(sideDelay); sideDelay.connect(sideHP); sideHP.connect(surroundGain);
+                reverbGain.connect(surroundGain);
+
+                // Rear surround wider Haas delay
+                const rearDelay=ctx.createDelay();rearDelay.delayTime.value=0.048;
+                const rearLP=ctx.createBiquadFilter();rearLP.type='lowpass';rearLP.frequency.value=6500;
+                const rearGain=ctx.createGain();rearGain.gain.value=0.22;
+                sideHP.connect(rearDelay); rearDelay.connect(rearLP); rearLP.connect(rearGain);
+                reverbGain.connect(rearGain);
+
+                // Subwoofer LFE low-pass (<110Hz) with warm punch
+                const lfeFilter=ctx.createBiquadFilter();lfeFilter.type='lowpass';lfeFilter.frequency.value=110;
+                const lfeGain=ctx.createGain();lfeGain.gain.value=0.68;
+                doorFilter.connect(lfeFilter); lfeFilter.connect(lfeGain);
+
+                vAny._audioNodes={
+                  front: frontGain,
+                  center: clarity,
+                  surround: surroundGain,
+                  rear: rearGain,
+                  lfe: lfeGain,
+                  comp,
+                  doorFilter,
+                  dialogue,
+                  clarity,
+                  lfeGain,
+                  reverbGain,
+                  surroundGain,
+                  rearGain,
+                };
               }
             }catch(e){console.warn('Spatial audio error:',e);}
           }
@@ -606,7 +897,9 @@ export default function Theatre(props:TheatreProps){
             speakers.forEach(s=>{
               try{s.audio.disconnect();}catch{}
               if(s.role==='surround')s.audio.setNodeSource(nodes.surround);
+              else if(s.role==='rear')s.audio.setNodeSource(nodes.rear);
               else if(s.role==='lfe')s.audio.setNodeSource(nodes.lfe);
+              else if(s.role==='front')s.audio.setNodeSource(nodes.front);
               else s.audio.setNodeSource(nodes.center);
             });
           }
@@ -620,9 +913,13 @@ export default function Theatre(props:TheatreProps){
         if(texture)texture.needsUpdate=true;
         const vw=video.videoWidth>0?video.videoWidth:16,vh=video.videoHeight>0?video.videoHeight:9;
         const ratio=vw/vh,screenRatio=SCREEN.width/SCREEN.height;
-        videoMesh.scale.set(ratio<screenRatio?ratio/screenRatio:1,ratio>screenRatio?screenRatio/ratio:1,1);
+        if(p.screenFitMode==='fill'){
+          qluxonUniforms.uVideoScale.value.set(ratio>screenRatio?ratio/screenRatio:1,ratio<screenRatio?screenRatio/ratio:1);
+        }else{
+          qluxonUniforms.uVideoScale.value.set(ratio<screenRatio?ratio/screenRatio:1,ratio>screenRatio?screenRatio/ratio:1);
+        }
         const screenMat=room.screen.material as T.MeshBasicMaterial;
-        if(screenMat.map!==null){screenMat.map=null;screenMat.color.set('#020305');screenMat.needsUpdate=true;}
+        if(screenMat.map!==null){screenMat.map=null;screenMat.color.set('#000000');screenMat.needsUpdate=true;}
         if(context&&!sampleFailed&&t-sampled>1000/lightCfgDefault.samplingFPS){
           sampled=t;
           try{
@@ -650,6 +947,8 @@ export default function Theatre(props:TheatreProps){
               tc.setRGB(0,0,0);return 0;
             };
             const lumL=setZone(tL,[rL,gL,bL,cL]), lumC=setZone(tC,[rC,gC,bC,cC]), lumR=setZone(tR,[rR,gR,bR,cR]);
+            const avgLum=(lumL+lumC+lumR)/3;
+            qluxonUniforms.uSceneLuma.value=T.MathUtils.lerp(qluxonUniforms.uSceneLuma.value, avgLum, 0.25);
             iL=Math.min(1.0, lumL<0.05?lumL*2:0.1+(lumL-0.05)*1.2)*lightCfgDefault.intensityMul;
             iC=Math.min(1.0, lumC<0.05?lumC*2:0.1+(lumC-0.05)*1.2)*lightCfgDefault.intensityMul;
             iR=Math.min(1.0, lumR<0.05?lumR*2:0.1+(lumR-0.05)*1.2)*lightCfgDefault.intensityMul;
@@ -662,6 +961,13 @@ export default function Theatre(props:TheatreProps){
       if(previousMap!==(room.screen.material as T.MeshBasicMaterial).map){
         previousMap=(room.screen.material as T.MeshBasicMaterial).map;
         (room.screen.material as T.MeshBasicMaterial).needsUpdate=true;
+      }
+      // Mirror live film (or welcome frame) onto the West Lounge mini-screen
+      const lobbyMat = room.foyer.lobbyScreen.material as T.MeshBasicMaterial;
+      const desiredLobbyMap = (ready && texture) ? texture : room.welcome;
+      if(lobbyMat.map !== desiredLobbyMap){
+        lobbyMat.map = desiredLobbyMap;
+        lobbyMat.needsUpdate = true;
       }
 
       // Resolve lighting preset (Auto reacts smoothly to playing/seated state)
@@ -682,15 +988,143 @@ export default function Theatre(props:TheatreProps){
       const lb = 1 - Math.exp(-dt * 2.2);
       const targets =
         mode === 'Movie Dark'
-          ? { hemi: 0.08, key: 0.05, lamp: 0.22, lounge: 5, glow: '#1b2d47', step: '#1e5b96', back: '#1d4f8a', backOp: 0.14 }
+          ? { hemi: 0.16, key: 0.08, lamp: 1.5, sconce: 0.14, down: 0.22, lounge: 5, glow: '#4f5e78', step: '#1d4ed8', back: '#1458c4', backOp: 0.18 }
           : mode === 'Dim'
-          ? { hemi: 0.42, key: 0.48, lamp: 2.4, lounge: 12, glow: '#7aa9de', step: '#3b9eff', back: '#2d6cb5', backOp: 0.24 }
-          : { hemi: 1.12, key: 1.45, lamp: 7.5, lounge: 24, glow: '#dce8ff', step: '#7cc4ff', back: '#4d92e0', backOp: 0.20 };
+          ? { hemi: 0.65, key: 0.6, lamp: 14, sconce: 0.72, down: 0.85, lounge: 12, glow: '#ffd996', step: '#2563ff', back: '#1e74f0', backOp: 0.34 }
+          : { hemi: 1.15, key: 1.35, lamp: 22, sconce: 0.95, down: 1.0, lounge: 22, glow: '#ffe9be', step: '#3b82f6', back: '#3896ff', backOp: 0.28 };
 
       room.glow.color.lerp(targetGlowCol.set(targets.glow), lb);
       room.stepGlow.color.lerp(targetStepCol.set(targets.step), lb);
+      room.sconceGlowMat.opacity = T.MathUtils.lerp(room.sconceGlowMat.opacity, targets.sconce, lb);
+      room.downlightMat.opacity = T.MathUtils.lerp(room.downlightMat.opacity, targets.down, lb);
+      // Drive Dynamic Vision HDR / Q-Luxon LED calibration & close-up micro-pixel pitch distance
+      const dMode = p.displayMode ?? 'Vision HDR';
+      const grade =
+        dMode === 'Vision HDR'
+          ? { contrast: 1.06, sat: 1.14, floor: 0.005, exp: 1.03, dyn: 0.85 }
+          : dMode === 'Reference DCI'
+          ? { contrast: 1.0, sat: 1.0, floor: 0.0, exp: 1.0, dyn: 0.0 }
+          : dMode === 'Vivid LED'
+          ? { contrast: 1.18, sat: 1.24, floor: 0.012, exp: 1.08, dyn: 0.45 }
+          : { contrast: 1.12, sat: 1.1, floor: 0.006, exp: 1.05, dyn: 0.0 };
+      const gl = 1 - Math.exp(-dt * 6);
+      qluxonUniforms.uContrast.value = T.MathUtils.lerp(qluxonUniforms.uContrast.value, grade.contrast, gl);
+      qluxonUniforms.uSaturation.value = T.MathUtils.lerp(qluxonUniforms.uSaturation.value, grade.sat, gl);
+      qluxonUniforms.uBlackFloor.value = T.MathUtils.lerp(qluxonUniforms.uBlackFloor.value, grade.floor, gl);
+      qluxonUniforms.uExposure.value = T.MathUtils.lerp(qluxonUniforms.uExposure.value, grade.exp, gl);
+      qluxonUniforms.uDynamicVision.value = T.MathUtils.lerp(qluxonUniforms.uDynamicVision.value, grade.dyn, gl);
+      qluxonUniforms.uCameraDist.value = camera.position.distanceTo(room.screen.position);
+
+      // Dynamically tune real-time Web Audio Spatial DSP + acoustic door low-pass muffle
+      const activeNodes = (video as (HTMLVideoElement & { _audioNodes?: {
+        comp: DynamicsCompressorNode; doorFilter: BiquadFilterNode; dialogue: BiquadFilterNode; clarity: BiquadFilterNode;
+        lfeGain: GainNode; reverbGain: GainNode; surroundGain: GainNode; rearGain: GainNode;
+      } }) | null)?._audioNodes;
+      const inFoyer = currentZone !== 'hall';
+      if (activeNodes) {
+        const aMode = p.audioMode ?? 'Spatial 3D';
+        const ap =
+          aMode === 'Dialogue'
+            ? { thr: -22, ratio: 4.5, dlg: 5.5, clr: 3.5, lfe: 0.35, rev: 0.08, sur: 0.14, rear: 0.08 }
+            : aMode === 'Night Mode'
+            ? { thr: -30, ratio: 8.0, dlg: 3.0, clr: 1.0, lfe: 0.2, rev: 0.05, sur: 0.12, rear: 0.06 }
+            : aMode === 'Stereo'
+            ? { thr: -6, ratio: 1.0, dlg: 0.0, clr: 0.0, lfe: 0.0, rev: 0.0, sur: 0.0, rear: 0.0 }
+            : { thr: -18, ratio: 3.5, dlg: 2.5, clr: 2.5, lfe: 0.72, rev: 0.28, sur: 0.34, rear: 0.24 };
+        const nowA = listener.context.currentTime;
+        activeNodes.comp.threshold.setTargetAtTime(ap.thr, nowA, 0.08);
+        activeNodes.comp.ratio.setTargetAtTime(ap.ratio, nowA, 0.08);
+        activeNodes.doorFilter.frequency.setTargetAtTime(inFoyer ? 780 : 20000, nowA, 0.14);
+        activeNodes.dialogue.gain.setTargetAtTime(inFoyer ? 0 : ap.dlg, nowA, 0.1);
+        activeNodes.clarity.gain.setTargetAtTime(inFoyer ? -2 : ap.clr, nowA, 0.1);
+        activeNodes.lfeGain.gain.setTargetAtTime(inFoyer ? ap.lfe * 0.65 : ap.lfe, nowA, 0.12);
+        activeNodes.reverbGain.gain.setTargetAtTime(inFoyer ? ap.rev * 0.35 : ap.rev, nowA, 0.12);
+        activeNodes.surroundGain.gain.setTargetAtTime(inFoyer ? ap.sur * 0.25 : ap.sur, nowA, 0.12);
+        activeNodes.rearGain.gain.setTargetAtTime(inFoyer ? ap.rear * 0.2 : ap.rear, nowA, 0.12);
+      }
+
+      // Soft optional faucet ambient noise inside restroom foyer
+      const faucetActive = Boolean(p.faucetOn && currentZone === 'restrooms');
+      if (faucetActive && !faucetNoiseNode && listener.context.state === 'running') {
+        try {
+          const ctx = listener.context;
+          const len = ctx.sampleRate * 2;
+          const nBuf = ctx.createBuffer(1, len, ctx.sampleRate);
+          const ch = nBuf.getChannelData(0);
+          for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
+          const src = ctx.createBufferSource();
+          src.buffer = nBuf;
+          src.loop = true;
+          const bp = ctx.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.frequency.value = 1850;
+          bp.Q.value = 0.65;
+          const g = ctx.createGain();
+          g.gain.value = 0.0;
+          src.connect(bp); bp.connect(g); g.connect(ctx.destination);
+          src.start();
+          faucetNoiseNode = src;
+          faucetGainNode = g;
+        } catch {}
+      }
+      if (faucetGainNode) {
+        faucetGainNode.gain.setTargetAtTime(faucetActive ? 0.045 : 0.0, listener.context.currentTime, 0.12);
+      }
+
+      // Toggle visible water streams from washroom gooseneck faucets
+      room.foyer.faucetStreams.forEach((st) => { st.visible = faucetActive; });
+
+      // Smooth self-closing acoustic exit double doors (stay strictly CLOSED unless passing through!)
+      const nearWestDoor = Math.hypot(player.x - (-HALL_WALL_X), player.z - SIDE_PORTAL_Z) < 2.25;
+      const nearEastDoor = Math.hypot(player.x - HALL_WALL_X, player.z - SIDE_PORTAL_Z) < 2.25;
+      const doorLerp = 1 - Math.exp(-dt * 6.5);
+      room.foyer.westDoors.openAmount = T.MathUtils.lerp(room.foyer.westDoors.openAmount, nearWestDoor ? 1 : 0, doorLerp);
+      room.foyer.eastDoors.openAmount = T.MathUtils.lerp(room.foyer.eastDoors.openAmount, nearEastDoor ? 1 : 0, doorLerp);
+      room.foyer.westDoors.northPivot.rotation.y = -room.foyer.westDoors.openAmount * 1.38;
+      room.foyer.westDoors.southPivot.rotation.y = room.foyer.westDoors.openAmount * 1.38;
+      room.foyer.eastDoors.northPivot.rotation.y = room.foyer.eastDoors.openAmount * 1.38;
+      room.foyer.eastDoors.southPivot.rotation.y = -room.foyer.eastDoors.openAmount * 1.38;
+
+      // Subtle living idle breathing for seated corner audience NPCs
+      if (!p.reducedMotion) {
+        room.npcAudience.forEach((npc) => {
+          npc.root.position.y = npc.baseY + Math.sin(elapsed * 1.5 + npc.phase) * 0.008;
+          npc.arms[0].rotation.x = -0.35 + Math.sin(elapsed * 0.9 + npc.phase) * 0.03;
+          npc.arms[1].rotation.x = -0.35 + Math.cos(elapsed * 0.8 + npc.phase) * 0.025;
+        });
+      }
+
+      // Strict light-tight wing visibility: wings stay hidden when exit doors are closed from inside hall
+      const inCafeWing = currentZone === 'cafe' || currentZone === 'lounge';
+      room.foyer.westGroup.visible = inCafeWing || room.foyer.westDoors.openAmount > 0.02;
+      room.foyer.eastGroup.visible = currentZone === 'restrooms' || room.foyer.eastDoors.openAmount > 0.02;
+      if (room.foyer.westGroup.visible && !p.reducedMotion) {
+        room.cafeWorkers.forEach((w) => {
+          if (w.role === 'espresso') {
+            w.arms[0].rotation.x = -0.65 + Math.sin(elapsed * 2.4 + w.phase) * 0.16;
+            w.arms[1].rotation.x = -0.5 + Math.cos(elapsed * 2.0 + w.phase) * 0.12;
+          } else {
+            const greet = inCafeWing && player.distanceTo(w.root.position) < 4.2 ? -0.95 + Math.sin(elapsed * 4.5) * 0.14 : -0.42;
+            w.arms[0].rotation.x = T.MathUtils.lerp(w.arms[0].rotation.x, greet, dt * 4);
+            w.arms[1].rotation.x = -0.82; // holding POS tablet
+          }
+        });
+      }
+      const westScale = inCafeWing ? 1.0 : room.foyer.westDoors.openAmount * 0.55;
+      const eastScale = currentZone === 'restrooms' ? 1.0 : room.foyer.eastDoors.openAmount * 0.55;
+      room.foyer.westLights.forEach((fl, idx) => {
+        const baseI = idx === 0 ? 26 : idx === 3 ? 13 : idx === 4 ? 14 : 18;
+        fl.intensity = T.MathUtils.lerp(fl.intensity, baseI * westScale, lb);
+      });
+      room.foyer.eastLights.forEach((fl, idx) => {
+        const baseI = idx === 0 ? 20 : idx === 1 ? 24 : idx === 2 ? 26 : 16;
+        fl.intensity = T.MathUtils.lerp(fl.intensity, baseI * eastScale, lb);
+      });
+
       room.screenBackGlowMat.color.lerp(targetBackCol.set(ready && !video!.paused ? tC.getStyle() : targets.back), lb);
       room.screenBackGlowMat.opacity = T.MathUtils.lerp(room.screenBackGlowMat.opacity, targets.backOp, lb);
+      room.ceilWash.color.lerp(ready && !video!.paused ? tC : targetBackCol.set('#2b8fff'), lb);
+      room.ceilWash.intensity = T.MathUtils.lerp(room.ceilWash.intensity, ready && !video!.paused ? Math.max(8, iC * 0.55) : (mode === 'Movie Dark' ? 7 : 18), lb);
       room.hemi.intensity = T.MathUtils.lerp(room.hemi.intensity, targets.hemi, lb);
       room.key.intensity = T.MathUtils.lerp(room.key.intensity, targets.key, lb);
       room.loungeLamp.intensity = T.MathUtils.lerp(room.loungeLamp.intensity, targets.lounge, lb);
@@ -705,13 +1139,13 @@ export default function Theatre(props:TheatreProps){
         rR.color.lerp(tR, 1-Math.exp(-dt*(iR>rR.intensity?lightCfgDefault.attack:lightCfgDefault.release)));
         rR.intensity=T.MathUtils.lerp(rR.intensity,iR,1-Math.exp(-dt*(iR>rR.intensity?lightCfgDefault.attack:lightCfgDefault.release)));
       }else{
-        const idleMul = mode === 'Movie Dark' ? 0.45 : mode === 'Dim' ? 0.9 : 0.7;
-        room.leftSpill.color.lerp(targetBackCol.set('#4c8ad9'), lb);
-        room.centerSpill.color.lerp(targetBackCol.set('#74b3ff'), lb);
-        room.rightSpill.color.lerp(targetBackCol.set('#4c8ad9'), lb);
-        room.leftSpill.intensity = T.MathUtils.lerp(room.leftSpill.intensity, 4.5 * idleMul, lb);
-        room.centerSpill.intensity = T.MathUtils.lerp(room.centerSpill.intensity, 7.5 * idleMul, lb);
-        room.rightSpill.intensity = T.MathUtils.lerp(room.rightSpill.intensity, 4.5 * idleMul, lb);
+        const idleMul = mode === 'Movie Dark' ? 0.52 : mode === 'Dim' ? 1.0 : 0.85;
+        room.leftSpill.color.lerp(targetBackCol.set('#1470ff'), lb);
+        room.centerSpill.color.lerp(targetBackCol.set('#289eff'), lb);
+        room.rightSpill.color.lerp(targetBackCol.set('#1470ff'), lb);
+        room.leftSpill.intensity = T.MathUtils.lerp(room.leftSpill.intensity, 28 * idleMul, lb);
+        room.centerSpill.intensity = T.MathUtils.lerp(room.centerSpill.intensity, 46 * idleMul, lb);
+        room.rightSpill.intensity = T.MathUtils.lerp(room.rightSpill.intensity, 28 * idleMul, lb);
       }
 
       renderer.render(scene,camera);
@@ -734,6 +1168,7 @@ export default function Theatre(props:TheatreProps){
       renderer.domElement.removeEventListener('pointercancel',up);
       renderer.domElement.removeEventListener('pointerleave',leavePointer);
       renderer.domElement.removeEventListener('wheel',wheel);
+      try { faucetNoiseNode?.stop(); faucetNoiseNode?.disconnect(); faucetGainNode?.disconnect(); } catch {}
       multiplayer.dispose();
       if (latest.current.cinemaMultiplayerRef) latest.current.cinemaMultiplayerRef.current = null;
       const gs=new Set<T.BufferGeometry>(),ms=new Set<T.Material>(),ts=new Set<T.Texture>();
@@ -746,9 +1181,17 @@ export default function Theatre(props:TheatreProps){
           }
         }
       });
+      room.foyer.geometries.forEach(g=>gs.add(g));
+      room.foyer.materials.forEach(m=>ms.add(m));
+      room.foyer.textures.forEach(tx=>ts.add(tx));
       gs.forEach(g=>g.dispose());
       ms.forEach(m=>m.dispose());
       ts.add(room.welcome);
+      ts.add(room.badgeTex);
+      ts.add(room.ceilingTex);
+      ts.add(room.carpetTex);
+      ts.add(room.sconceGlowTex);
+      ts.add(room.wallFeatureTex);
       if(texture)ts.add(texture);
       ts.forEach(tx=>tx.dispose());
       renderer.dispose();

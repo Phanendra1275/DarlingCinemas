@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState, useCallback, useMemo } from "react";
-import { ArrowRight, Armchair, Bell, UserRound, Users, X } from "lucide-react";
-import Theatre, { defaultCamera, REFERENCE_GEOMETRY_VIEW, type CameraSettings, type LightingPreset } from "./theatre";
+import { ArrowRight, Armchair, Bell, Coffee, Droplets, Focus, Timer, UserRound, Users, X } from "lucide-react";
+import Theatre, { defaultCamera, REFERENCE_GEOMETRY_VIEW, type CameraSettings, type LightingPreset, type DisplayMode, type AudioMode, type ScreenFitMode, type TheatreZone } from "./theatre";
+import { NPC_SEAT_IDS, type SnackItem } from "./cinema-scene";
 import { useLocalVideo } from "../hooks/use-local-video";
 import { useMobile } from "../hooks/use-mobile";
 import { useAutoHide } from "../hooks/use-auto-hide";
@@ -19,10 +20,11 @@ import { MediaHubPanel, type RecentMediaItem } from "../src/components/MediaHubP
 import { SeatPickerPanel } from "../src/components/SeatPickerPanel";
 import { SettingsPanel } from "../src/components/SettingsPanel";
 import { ProfilePanel, JACKET_OPTIONS } from "../src/components/ProfilePanel";
+import { CafeMenuSheet } from "../src/components/CafeMenuSheet";
 import { ReactionOverlay, type FloatingReaction } from "../src/components/ReactionOverlay";
-import type { RoomMember, RoomSeats } from "../src/types/party";
+import type { IntermissionState, RoomMember, RoomSeats } from "../src/types/party";
 
-type Panel = "player" | "profile" | "seats" | "settings" | "party" | null;
+type Panel = "player" | "profile" | "seats" | "settings" | "party" | "cafe" | null;
 type QualityMode = "Performance" | "Adaptive" | "Ultra";
 
 function BrandMark({ size = 28 }: { size?: number }) {
@@ -56,6 +58,10 @@ export default function Home() {
   const [fps, setFps] = useState<number | null>(null);
   const [quality, setQuality] = useState<QualityMode>("Adaptive");
   const [lightingPreset, setLightingPreset] = useState<LightingPreset>("Auto");
+  const [displayMode, setDisplayMode] = useState<DisplayMode>("Vision HDR");
+  const [audioMode, setAudioMode] = useState<AudioMode>("Spatial 3D");
+  const [screenFitMode, setScreenFitMode] = useState<ScreenFitMode>("fit");
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [reduced, setReduced] = useState(false);
   const [highRefresh, setHighRefresh] = useState(false);
 
@@ -64,6 +70,13 @@ export default function Home() {
   const [gender, setGender] = useState<"Male" | "Female">("Male");
 
   const [route, setRoute] = useState<{ id: string; request: number } | null>(null);
+  const [zone, setZone] = useState<TheatreZone>("hall");
+  const [reservedSeat, setReservedSeat] = useState<string | null>(null);
+  const [snackOrder, setSnackOrder] = useState<{ item: SnackItem; id: number } | null>(null);
+  const [faucetOn, setFaucetOn] = useState(false);
+  const [intermission, setIntermission] = useState<IntermissionState>({ active: false, endsAt: null, durationMin: 5 });
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  const warnedIntermissionRef = useRef(false);
   const [service, setService] = useState(0);
   const [serviceState, setServiceState] = useState("");
   const [notice, setNotice] = useState("");
@@ -102,6 +115,8 @@ export default function Home() {
         if (prefs.reducedMotion !== undefined) setReduced(prefs.reducedMotion);
         if (prefs.highRefresh !== undefined) setHighRefresh(prefs.highRefresh);
         if (prefs.lightingPreset) setLightingPreset(prefs.lightingPreset);
+        if (prefs.displayMode) setDisplayMode(prefs.displayMode);
+        if (prefs.audioMode) setAudioMode(prefs.audioMode);
       }
       const saved = sessionManager.restoreSession();
       if (saved) {
@@ -185,6 +200,11 @@ export default function Home() {
         streamManagerRef.current?.onMembersChanged(members);
       },
       onSeats: (s) => setRoomSeats(s || {}),
+      onIntermission: (state) => {
+        setIntermission(state);
+        warnedIntermissionRef.current = false;
+        setNowTick(Date.now());
+      },
       onPlayback: (playback) => {
         if (!partyService.getIsHost() && mediaRef.current.videoElement) {
           const v = mediaRef.current.videoElement;
@@ -235,6 +255,40 @@ export default function Home() {
     return () => clearTimeout(id);
   }, [notice]);
 
+  // Live intermission countdown + 30s warning toast
+  useEffect(() => {
+    if (!intermission.active || !intermission.endsAt) return;
+    const id = setInterval(() => {
+      const now = Date.now();
+      setNowTick(now);
+      const left = Math.ceil((intermission.endsAt! - now) / 1000);
+      if (left <= 30 && left > 0 && !warnedIntermissionRef.current) {
+        warnedIntermissionRef.current = true;
+        setNotice("Intermission ending soon — head back to Hall 01.");
+      }
+      if (left <= 0) {
+        clearInterval(id);
+        setIntermission({ active: false, endsAt: null, durationMin: intermission.durationMin });
+        setNotice("Intermission complete — ready to resume.");
+      }
+    }, 1000);
+    return () => clearInterval(id);
+  }, [intermission.active, intermission.endsAt, intermission.durationMin]);
+
+  // Track browser fullscreen state
+  useEffect(() => {
+    const syncFs = () => {
+      const d = document as Document & { webkitFullscreenElement?: Element };
+      setIsFullscreen(Boolean(d.fullscreenElement || d.webkitFullscreenElement));
+    };
+    document.addEventListener("fullscreenchange", syncFs);
+    document.addEventListener("webkitfullscreenchange", syncFs);
+    return () => {
+      document.removeEventListener("fullscreenchange", syncFs);
+      document.removeEventListener("webkitfullscreenchange", syncFs);
+    };
+  }, []);
+
   // Keep HUD awake while a panel is open
   useEffect(() => {
     if (panel || isChatOpen) beginInteraction();
@@ -244,6 +298,10 @@ export default function Home() {
   const occupiedSeats = useMemo(() => {
     const uid = partyService.getUid();
     const map: Record<string, { name: string; isMe: boolean; color: string }> = {};
+    // Corner ambient moviegoers (3–4 per row, leaving all 48 prime center seats free)
+    NPC_SEAT_IDS.forEach((sid) => {
+      map[sid] = { name: "Audience Guest", isMe: false, color: "#475569" };
+    });
     for (const [sid, occUid] of Object.entries(roomSeats)) {
       if (!occUid) continue;
       const member = roomMembers[occUid];
@@ -257,15 +315,17 @@ export default function Home() {
   }, [roomSeats, roomMembers]);
 
   const persistPrefs = useCallback(
-    (next: Partial<{ quality: QualityMode; reducedMotion: boolean; highRefresh: boolean; lightingPreset: LightingPreset }>) => {
+    (next: Partial<{ quality: QualityMode; reducedMotion: boolean; highRefresh: boolean; lightingPreset: LightingPreset; displayMode: DisplayMode; audioMode: AudioMode }>) => {
       darlingStorage.savePreferences({
         quality: next.quality ?? quality,
         reducedMotion: next.reducedMotion ?? reduced,
         highRefresh: next.highRefresh ?? highRefresh,
         lightingPreset: next.lightingPreset ?? lightingPreset,
+        displayMode: next.displayMode ?? displayMode,
+        audioMode: next.audioMode ?? audioMode,
       });
     },
-    [quality, reduced, highRefresh, lightingPreset]
+    [quality, reduced, highRefresh, lightingPreset, displayMode, audioMode]
   );
 
   const ensureLocalProfile = useCallback(
@@ -327,12 +387,108 @@ export default function Home() {
   const stand = useCallback(async () => {
     if (seat) await partyService.releaseSeat(seat);
     setSeat(null);
+    setReservedSeat(null);
     setZoom(false);
     setRoute(null);
   }, [seat]);
 
+  const playTheaterChime = useCallback(() => {
+    try {
+      const AudioCtx = window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const notes = [523.25, 659.25];
+      notes.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.value = freq;
+        const start = ctx.currentTime + idx * 0.22;
+        g.gain.setValueAtTime(0.0001, start);
+        g.gain.exponentialRampToValueAtTime(0.09, start + 0.04);
+        g.gain.exponentialRampToValueAtTime(0.0001, start + 0.72);
+        osc.connect(g);
+        g.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.78);
+      });
+      setTimeout(() => void ctx.close().catch(() => {}), 1400);
+    } catch {}
+  }, []);
+
+  const goToBreakZone = useCallback(
+    (dest: "CAFE" | "RESTROOMS" | "LOUNGE") => {
+      if (seat) setReservedSeat(seat);
+      setSeat(null);
+      setZoom(false);
+      setFaucetOn(false);
+      setPanel(null);
+      setRoute({ id: dest, request: Date.now() });
+      const label = dest === "CAFE" ? "Café (Left Exit)" : dest === "RESTROOMS" ? "Restrooms (Right Exit)" : "Lounge (Left Exit)";
+      setNotice(`Walking to ${label}${seat ? ` · Seat ${seat} held` : ""}`);
+    },
+    [seat]
+  );
+
+  const returnToReservedSeat = useCallback(() => {
+    if (!reservedSeat) return;
+    setFaucetOn(false);
+    setRoute({ id: reservedSeat, request: Date.now() });
+    setNotice(`Returning to Seat ${reservedSeat}`);
+  }, [reservedSeat]);
+
+  const callIntermission = useCallback(
+    (minutes: number | null) => {
+      if (minutes === null) {
+        const next: IntermissionState = { active: false, endsAt: null, durationMin: intermission.durationMin };
+        setIntermission(next);
+        warnedIntermissionRef.current = false;
+        void partyService.updateIntermission(next);
+        setNotice("Intermission ended — enjoy the film.");
+        return;
+      }
+      const next: IntermissionState = {
+        active: true,
+        endsAt: Date.now() + minutes * 60_000,
+        durationMin: minutes,
+        startedBy: name,
+      };
+      setIntermission(next);
+      warnedIntermissionRef.current = false;
+      setNowTick(Date.now());
+      if (media.isPlaying) {
+        media.togglePlay();
+        if (partyService.getIsHost()) {
+          void partyService.updatePlayback({
+            playing: false,
+            time: media.videoElement?.currentTime || media.progress || 0,
+            rate: media.playbackRate || 1.0,
+          });
+        }
+      }
+      setLightingPreset("Dim");
+      playTheaterChime();
+      void partyService.updateIntermission(next);
+      setNotice(`Intermission called (${minutes} min) — Café & Restrooms open.`);
+    },
+    [intermission.durationMin, name, media, playTheaterChime]
+  );
+
+  const orderSnack = useCallback(
+    (item: SnackItem, label: string) => {
+      setSnackOrder({ item, id: Date.now() });
+      const target = seat ?? reservedSeat;
+      setNotice(target ? `${label} ordered — waiting at Seat ${target}.` : `${label} ready at the Café counter.`);
+    },
+    [seat, reservedSeat]
+  );
+
   const handleSelectSeat = useCallback(
     async (seatId: string) => {
+      if ((NPC_SEAT_IDS as readonly string[]).includes(seatId)) {
+        setNotice(`Seat ${seatId} is occupied by a moviegoer.`);
+        return;
+      }
       if (partyService.getActiveRoom()) {
         const res = await partyService.claimSeat(seatId);
         if (!res.success) {
@@ -341,11 +497,13 @@ export default function Home() {
         }
       }
       if (seat && seat !== seatId) await partyService.releaseSeat(seat);
+      if (reservedSeat && reservedSeat !== seatId) await partyService.releaseSeat(reservedSeat);
+      setReservedSeat(null);
       setSeat(null);
       setRoute({ id: seatId, request: Date.now() });
       setPanel(null);
     },
-    [seat]
+    [seat, reservedSeat]
   );
 
   const fullscreen = useCallback(() => {
@@ -442,6 +600,14 @@ export default function Home() {
     }, 2700);
   }, []);
 
+  const toggleScreenFit = useCallback(() => {
+    setScreenFitMode((curr) => {
+      const next = curr === "fit" ? "fill" : "fit";
+      setNotice(next === "fill" ? "Screen mode: Fill (edge-to-edge)" : "Screen mode: Fit (original aspect)");
+      return next;
+    });
+  }, []);
+
   const cycleLighting = useCallback(() => {
     const order: LightingPreset[] = ["Auto", "Lights On", "Dim", "Movie Dark"];
     const next = order[(order.indexOf(lightingPreset) + 1) % order.length];
@@ -474,16 +640,20 @@ export default function Home() {
         media.toggleMute();
       } else if (k === "l") {
         cycleLighting();
+      } else if (k === "v") {
+        toggleScreenFit();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [appState, panel, isChatOpen, seat, nearby, stand, handleSelectSeat, handleTogglePlay, fullscreen, media, cycleLighting, closePanel]);
+  }, [appState, panel, isChatOpen, seat, nearby, stand, handleSelectSeat, handleTogglePlay, fullscreen, media, cycleLighting, toggleScreenFit, closePanel]);
 
   const title = media.filename?.replace(/\.[^.]+$/, "") || "Eternal Draft Screening";
   const showJoystick = appState === "EXPLORING" && !seat && (isTouch || dev) && !panel && !isChatOpen;
   const chromeVisible = appState === "EXPLORING" && (!seat || showHUD || Boolean(panel) || isChatOpen);
   const hoverOcc = hoverSeat ? occupiedSeats[hoverSeat.id] : undefined;
+  const intermissionSec = intermission.active && intermission.endsAt ? Math.max(0, Math.ceil((intermission.endsAt - nowTick) / 1000)) : 0;
+  const intermissionClock = `${Math.floor(intermissionSec / 60)}:${String(intermissionSec % 60).padStart(2, "0")}`;
 
   return (
     <main className="ed-app">
@@ -506,6 +676,7 @@ export default function Home() {
           video={media.videoElement}
           onSeat={(id) => {
             setSeat(id);
+            setReservedSeat(null);
             setRoute(null);
           }}
           onNearbySeat={setNearby}
@@ -515,6 +686,9 @@ export default function Home() {
           isTouch={isTouch}
           isLanding={appState === "LANDING"}
           lightingPreset={lightingPreset}
+          displayMode={displayMode}
+          audioMode={audioMode}
+          screenFitMode={screenFitMode}
           occupiedSeats={occupiedSeats}
           localReaction={localReaction}
           walk={walk}
@@ -530,6 +704,13 @@ export default function Home() {
           reducedMotion={reduced}
           highRefresh={highRefresh}
           destination={route}
+          reservedSeat={reservedSeat}
+          snackOrder={snackOrder}
+          faucetOn={faucetOn}
+          onZoneChange={(nextZone) => {
+            setZone(nextZone);
+            if (nextZone !== "restrooms") setFaucetOn(false);
+          }}
           onRouteCancel={() => setRoute(null)}
           service={service}
           onServiceState={setServiceState}
@@ -609,27 +790,59 @@ export default function Home() {
         </header>
       )}
 
+      {/* Live Intermission Countdown Banner */}
+      {appState === "EXPLORING" && intermission.active && (
+        <div className="ed-intermission-banner ed-glass" data-ui-control role="status" aria-live="polite">
+          <Timer size={14} style={{ color: "#f5b963" }} />
+          <span>
+            <strong>Intermission</strong> · {intermissionClock}
+          </span>
+          <button type="button" className="ed-intermission-chip" onClick={() => goToBreakZone("CAFE")}>
+            Café
+          </button>
+          <button type="button" className="ed-intermission-chip" onClick={() => goToBreakZone("RESTROOMS")}>
+            Restrooms
+          </button>
+          {(!activePartyCode || isHost) && (
+            <button type="button" className="ed-intermission-chip is-accent" onClick={() => callIntermission(null)}>
+              Resume
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Subtle Context Status Pill */}
-      {chromeVisible && (seat || route || (serviceState && serviceState !== "Complete")) && (
+      {chromeVisible && !intermission.active && (seat || route || zone !== "hall" || (serviceState && serviceState !== "Complete")) && (
         <div className="ed-status-pill ed-glass" aria-live="polite">
           {serviceState && serviceState !== "Complete" ? (
             <strong>{serviceState}</strong>
           ) : route ? (
-            <>Walking to <strong>Seat {route.id}</strong></>
+            <>Walking to <strong>{route.id === "CAFE" ? "Café" : route.id === "RESTROOMS" ? "Restrooms" : route.id === "LOUNGE" ? "Lounge" : `Seat ${route.id}`}</strong></>
+          ) : zone !== "hall" ? (
+            <>In <strong>{zone === "cafe" ? "Draft Café" : zone === "restrooms" ? "Restrooms" : "Intermission Lounge"}</strong>{reservedSeat ? ` · Seat ${reservedSeat} held` : ""}</>
           ) : (
             <>Seated in <strong>{seat}</strong> · {lightingPreset}</>
           )}
         </div>
       )}
 
-      {/* Context Action Pill (Sit nearby / Cancel walk / Stand + Service) */}
-      {chromeVisible && !panel && !isChatOpen && (seat || route || nearby) && (
+      {/* Context Action Pill (Sit nearby / Cancel walk / Break Zone / Stand + Service) */}
+      {chromeVisible && !panel && !isChatOpen && (seat || route || nearby || zone !== "hall") && (
         <div
           className={`ed-context-pill ${!showJoystick ? "is-centered-mobile" : ""}`}
           data-ui-control
         >
           {seat ? (
             <>
+              <button
+                type="button"
+                className={`ed-context-action ${zoom ? "is-primary" : ""}`}
+                aria-pressed={zoom}
+                onClick={() => setZoom((z) => !z)}
+              >
+                <Focus size={14} />
+                <span>{zoom ? "Wide" : "Zoom"}</span>
+              </button>
               <button
                 type="button"
                 className="ed-context-action"
@@ -649,6 +862,37 @@ export default function Home() {
               <X size={14} />
               <span>Cancel Walk</span>
             </button>
+          ) : zone !== "hall" ? (
+            <>
+              {zone === "cafe" && (
+                <button type="button" className="ed-context-action is-primary" onClick={() => setPanel("cafe")}>
+                  <Coffee size={14} />
+                  <span>Order Snacks</span>
+                </button>
+              )}
+              {zone === "restrooms" && (
+                <button
+                  type="button"
+                  className={`ed-context-action ${faucetOn ? "is-primary" : ""}`}
+                  aria-pressed={faucetOn}
+                  onClick={() => setFaucetOn((v) => !v)}
+                >
+                  <Droplets size={14} />
+                  <span>{faucetOn ? "Stop Tap" : "Wash Hands"}</span>
+                </button>
+              )}
+              {reservedSeat ? (
+                <button type="button" className="ed-context-action" onClick={returnToReservedSeat}>
+                  <Armchair size={14} />
+                  <span>Seat {reservedSeat}</span>
+                </button>
+              ) : (
+                <button type="button" className="ed-context-action" onClick={resetView}>
+                  <Armchair size={14} />
+                  <span>Hall 01</span>
+                </button>
+              )}
+            </>
           ) : nearby ? (
             <button type="button" className="ed-context-action is-primary" onClick={() => void handleSelectSeat(nearby)}>
               <Armchair size={14} />
@@ -686,15 +930,23 @@ export default function Home() {
           progress={media.progress}
           duration={media.duration}
           seat={seat}
+          reservedSeat={reservedSeat}
+          zone={zone}
+          intermissionActive={intermission.active}
           activePartyCode={activePartyCode}
           isHost={isHost}
           isChatOpen={isChatOpen}
           chatUnread={chatUnread}
           activePanel={panel}
           lightingPreset={lightingPreset}
+          screenFitMode={screenFitMode}
+          isFullscreen={isFullscreen}
           onTogglePlay={handleTogglePlay}
           onSeek={handleSeek}
           onOpenPanel={(next) => setPanel((curr) => (curr === next ? null : next))}
+          onGoToZone={goToBreakZone}
+          onReturnToSeat={returnToReservedSeat}
+          onCallIntermission={callIntermission}
           onToggleChat={() => setIsChatOpen((v) => !v)}
           onReaction={triggerReaction}
           onChangeLighting={(preset) => {
@@ -702,6 +954,8 @@ export default function Home() {
             persistPrefs({ lightingPreset: preset });
             setNotice(`Lighting set to ${preset}`);
           }}
+          onToggleFullscreen={fullscreen}
+          onToggleScreenFit={toggleScreenFit}
           onPointerEnter={beginInteraction}
           onPointerLeave={endInteraction}
         />
@@ -758,6 +1012,7 @@ export default function Home() {
         error={media.error}
         zoom={zoom}
         isSeated={Boolean(seat)}
+        screenFitMode={screenFitMode}
         recent={recentMedia}
         onPickFile={() => inputRef.current?.click()}
         onDropFile={loadFile}
@@ -770,6 +1025,7 @@ export default function Home() {
         onChangeRate={media.changePlaybackRate}
         onToggleLoop={media.toggleLoop}
         onToggleZoom={() => setZoom((z) => !z)}
+        onToggleScreenFit={toggleScreenFit}
         onOpenSeats={() => setPanel("seats")}
       />
 
@@ -781,6 +1037,14 @@ export default function Home() {
         onSelectSeat={(seatId) => void handleSelectSeat(seatId)}
       />
 
+      <CafeMenuSheet
+        isOpen={panel === "cafe"}
+        onClose={closePanel}
+        targetSeat={seat ?? reservedSeat}
+        activeItem={snackOrder?.item ?? null}
+        onOrder={orderSnack}
+      />
+
       <SettingsPanel
         isOpen={panel === "settings"}
         onClose={closePanel}
@@ -788,6 +1052,18 @@ export default function Home() {
         onChangeLighting={(preset) => {
           setLightingPreset(preset);
           persistPrefs({ lightingPreset: preset });
+        }}
+        displayMode={displayMode}
+        onChangeDisplayMode={(mode) => {
+          setDisplayMode(mode);
+          persistPrefs({ displayMode: mode });
+          setNotice(`Vision mode: ${mode}`);
+        }}
+        audioMode={audioMode}
+        onChangeAudioMode={(mode) => {
+          setAudioMode(mode);
+          persistPrefs({ audioMode: mode });
+          setNotice(`Audio mode: ${mode}`);
         }}
         quality={quality}
         onChangeQuality={(q) => {
@@ -866,8 +1142,8 @@ export default function Home() {
       {dev && (
         <details className="ed-debug">
           <summary>Camera Tuning</summary>
-          <button type="button" onClick={() => { void stand(); setRoute({ id: "CANTEEN", request: Date.now() }); }}>
-            Walk to Lounge
+          <button type="button" onClick={() => goToBreakZone("CAFE")}>
+            Walk to Café
           </button>
           <button type="button" onClick={() => setCamera(REFERENCE_GEOMETRY_VIEW)}>
             Reference Camera
@@ -886,88 +1162,145 @@ export default function Home() {
         </details>
       )}
 
-      {/* Frictionless Live-3D Landing Overlay */}
+      {/* Premiere Open-Stage Landing Overlay */}
       {appState === "LANDING" && (
         <div className="ed-landing" data-ui-control>
-          <div className="ed-landing-top">
-            <span className="ed-landing-spec">1.90 : 1 &nbsp;·&nbsp; IMAX LASER &nbsp;·&nbsp; SPATIAL AUDIO</span>
+          <div className="ed-landing-frame" aria-hidden="true">
+            <span className="ed-corner is-tl" />
+            <span className="ed-corner is-tr" />
+            <span className="ed-corner is-bl" />
+            <span className="ed-corner is-br" />
           </div>
 
-          <div className="ed-landing-card">
-            <img
-              src="/logo.png"
-              alt="Eternal Draft Studios"
-              className="ed-landing-logo-badge"
-              draggable={false}
-            />
-            <span className="ed-landing-eyebrow">Private Screening Room</span>
-            <h1 className="ed-landing-title">ETERNAL DRAFT</h1>
-            <p className="ed-landing-sub">STUDIOS</p>
-
-            <div className="ed-landing-name-row">
-              <label htmlFor="ed-guest-name">DISPLAY NAME</label>
-              <input
-                id="ed-guest-name"
-                type="text"
-                maxLength={24}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") void enterTheatre();
-                }}
-                placeholder="Guest"
-              />
+          <header className="ed-marquee">
+            <div className="ed-marquee-brand">
+              <span className="ed-marquee-logo">
+                <BrandMark size={26} />
+              </span>
+              <div className="ed-marquee-wordmark">
+                <strong>ETERNAL DRAFT</strong>
+                <span>STUDIOS</span>
+              </div>
             </div>
 
-            <div className="ed-landing-actions">
-              <button
-                type="button"
-                className="ed-btn-primary"
-                onClick={() => void enterTheatre()}
-              >
-                <span>Enter Theatre</span>
-                <ArrowRight size={16} />
-              </button>
-              <button
-                type="button"
-                className="ed-btn-secondary"
-                onClick={() => setShowJoinInput((v) => !v)}
-              >
-                <Users size={15} />
-                <span>Join Room</span>
-              </button>
+            <div className="ed-marquee-meta" aria-label="Auditorium specifications">
+              <span className="ed-marquee-live">
+                <i className="ed-live-dot" aria-hidden="true" />
+                HALL 01 &nbsp;·&nbsp; 72 SEATS
+              </span>
+              <span className="ed-marquee-sep ed-hide-mobile" aria-hidden="true" />
+              <span className="ed-hide-mobile">Q-LUXON LED</span>
+              <span className="ed-marquee-sep ed-hide-mobile" aria-hidden="true" />
+              <span className="ed-hide-mobile">VISION HDR</span>
+              <span className="ed-marquee-sep ed-hide-mobile" aria-hidden="true" />
+              <span className="ed-hide-mobile">SPATIAL 3D</span>
+            </div>
+          </header>
+
+          <div className="ed-landing-stage">
+            <div className="ed-premiere-copy">
+              <div className="ed-premiere-eyebrow">
+                <span className="ed-premiere-rule" aria-hidden="true" />
+                <span>Private Screening &nbsp;·&nbsp; Now Open</span>
+              </div>
+              <h1 className="ed-premiere-title">
+                Cinema,
+                <span className="ed-premiere-title-accent"> Reimagined.</span>
+              </h1>
+              <p className="ed-premiere-lead">
+                Bring your film. Claim a recliner. Watch together in real-time sync.
+              </p>
+              <div className="ed-premiere-specs" aria-hidden="true">
+                <span>18.6m Curved Wall</span>
+                <i />
+                <span>6×12 Stadium</span>
+                <i />
+                <span>8-Ch HRTF DSP</span>
+              </div>
             </div>
 
-            {showJoinInput && (
-              <form
-                className="ed-landing-join-box"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void enterTheatre(partyJoinCode);
-                }}
-              >
-                <input
-                  type="text"
-                  maxLength={6}
-                  value={partyJoinCode}
-                  onChange={(e) => setPartyJoinCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))}
-                  placeholder="6-CHAR CODE"
-                  aria-label="Room code"
-                />
-                <button
-                  type="submit"
-                  className="ed-btn-accent"
-                  disabled={partyJoinCode.length !== 6}
-                  style={{ height: 44 }}
-                >
-                  Join
-                </button>
-              </form>
-            )}
+            <aside className="ed-ticket" aria-label="Screening room pass">
+              <div className="ed-ticket-stub" aria-hidden="true">
+                <span className="ed-ticket-stub-label">ADMIT ONE</span>
+                <span className="ed-ticket-barcode" />
+                <span className="ed-ticket-stub-no">01 · 72</span>
+              </div>
 
-            <div className="ed-landing-footnote">
-              Instant guest entry · Local private playback · No account required
-            </div>
+              <div className="ed-ticket-body">
+                <div className="ed-ticket-head">
+                  <span className="ed-ticket-kicker">GUEST PASS · HALL 01</span>
+                  <span className="ed-ticket-format">HDR · 3D</span>
+                </div>
+
+                <label className="ed-ticket-field" htmlFor="ed-guest-name">
+                  <span>HOLDER</span>
+                  <input
+                    id="ed-guest-name"
+                    type="text"
+                    maxLength={24}
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") void enterTheatre();
+                    }}
+                    placeholder="Guest"
+                  />
+                </label>
+
+                <div className="ed-ticket-actions">
+                  <button
+                    type="button"
+                    className="ed-ticket-enter"
+                    onClick={() => void enterTheatre()}
+                  >
+                    <span>Enter Hall</span>
+                    <ArrowRight size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    className={`ed-ticket-join-toggle ${showJoinInput ? "is-active" : ""}`}
+                    onClick={() => setShowJoinInput((v) => !v)}
+                    aria-expanded={showJoinInput}
+                  >
+                    <Users size={14} />
+                    <span>Join</span>
+                  </button>
+                </div>
+
+                {showJoinInput && (
+                  <form
+                    className="ed-ticket-join-form"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void enterTheatre(partyJoinCode);
+                    }}
+                  >
+                    <input
+                      type="text"
+                      maxLength={6}
+                      value={partyJoinCode}
+                      onChange={(e) => setPartyJoinCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""))}
+                      placeholder="6-CHAR CODE"
+                      aria-label="Room code"
+                      autoFocus
+                    />
+                    <button
+                      type="submit"
+                      className="ed-btn-accent"
+                      disabled={partyJoinCode.length !== 6}
+                      style={{ height: 40, padding: "0 16px", borderRadius: 10, fontSize: 12.5 }}
+                    >
+                      Go
+                    </button>
+                  </form>
+                )}
+
+                <div className="ed-ticket-foot">
+                  <span>Instant entry · Local &amp; party sync</span>
+                  <span>No account</span>
+                </div>
+              </div>
+            </aside>
           </div>
         </div>
       )}

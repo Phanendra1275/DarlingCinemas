@@ -14,12 +14,23 @@ export interface SeatPickerPanelProps {
 }
 
 function getSightlineLabel(seatId: string) {
-  const row = seatId.startsWith("B") ? "Raised rear row" : "Front immersive row";
-  const col = seatId.endsWith("3")
-    ? "Center sweet spot"
-    : seatId.endsWith("2") || seatId.endsWith("4")
-    ? "Prime inner view"
-    : "Wide aisle view";
+  const rowChar = seatId.charAt(0);
+  const colNum = Number(seatId.slice(1));
+  const rowMap: Record<string, string> = {
+    A: "Front stadium row",
+    B: "Lower stadium row",
+    C: "Lower sweet-spot row",
+    D: "Mid stadium sweet spot",
+    E: "Upper grand row",
+    F: "Top panoramic row",
+  };
+  const row = rowMap[rowChar] ?? "Stadium row";
+  const col =
+    colNum === 6 || colNum === 7
+      ? "Dead-center axis"
+      : colNum >= 4 && colNum <= 9
+      ? "Prime center sightline"
+      : "Side aisle angle";
   return `${row} · ${col}`;
 }
 
@@ -30,7 +41,7 @@ export function SeatPickerPanel({
   occupiedSeats,
   onSelectSeat,
 }: SeatPickerPanelProps) {
-  const [picked, setPicked] = useState<string>(currentSeat || "B3");
+  const [picked, setPicked] = useState<string>(currentSeat || "D6");
 
   const activeSelection = picked;
   const occ = occupiedSeats[activeSelection];
@@ -44,45 +55,47 @@ export function SeatPickerPanel({
     <SwipeSheet
       isOpen={isOpen}
       onClose={onClose}
-      eyebrow="Auditorium Layout"
+      eyebrow="Stadium Auditorium"
       title="Select Your Seat"
-      subtitle={`${freeCount} of 10 IMAX recliners available.`}
+      subtitle={`${freeCount} of ${seats.length} stadium seats available.`}
     >
-      <div className="ed-card" style={{ padding: "20px 14px 16px" }}>
-        <div className="ed-imax-arc">IMAX SCREEN · 1.90 : 1</div>
+      <div className="ed-card" style={{ padding: "18px 12px 14px" }}>
+        <div className="ed-imax-arc">Q-LUXON LED · CURVED 18.6M</div>
 
-        {["A", "B"].map((row) => (
-          <div className="ed-seat-row" key={row}>
-            <span className="ed-seat-row-label">{row}</span>
-            <div className="ed-seat-grid-row">
-              {seats
-                .filter((s) => s.id.startsWith(row))
-                .map((s) => {
-                  const occupant = occupiedSeats[s.id];
-                  const isOther = !!occupant && !occupant.isMe;
-                  const isMine = occupant?.isMe || currentSeat === s.id;
-                  const isSel = activeSelection === s.id;
+        <div className="ed-seat-scroll">
+          <div className="ed-seat-map-inner is-12">
+            {["A", "B", "C", "D", "E", "F"].map((row) => (
+              <div className="ed-seat-row" key={row} style={{ marginBottom: 6 }}>
+                <span className="ed-seat-row-label">{row}</span>
+                <div className="ed-seat-grid-12">
+                  {seats
+                    .filter((s) => s.id.startsWith(row))
+                    .map((s) => {
+                      const occupant = occupiedSeats[s.id];
+                      const isOther = !!occupant && !occupant.isMe;
+                      const isMine = occupant?.isMe || currentSeat === s.id;
+                      const isSel = activeSelection === s.id;
 
-                  return (
-                    <button
-                      key={s.id}
-                      type="button"
-                      aria-label={`Seat ${s.id}${isOther ? `, occupied by ${occupant.name}` : isMine ? ", your seat" : ", available"}`}
-                      aria-pressed={isSel}
-                      className={`ed-seat-tile ${isSel ? "is-selected" : ""} ${isOther ? "is-occupied" : ""}`}
-                      onClick={() => setPicked(s.id)}
-                    >
-                      <Armchair size={16} />
-                      <span className="ed-seat-tile-id">{s.id}</span>
-                      <span className="ed-seat-tile-meta">
-                        {isMine ? "You" : isOther ? occupant.name : "Free"}
-                      </span>
-                    </button>
-                  );
-                })}
-            </div>
+                      return (
+                        <button
+                          key={s.id}
+                          type="button"
+                          aria-label={`Seat ${s.id}${isOther ? `, occupied by ${occupant.name}` : isMine ? ", your seat" : ", available"}`}
+                          aria-pressed={isSel}
+                          className={`ed-seat-tile is-compact ${isSel ? "is-selected" : ""} ${isOther ? "is-occupied" : ""}`}
+                          onClick={() => setPicked(s.id)}
+                          title={isOther ? `Occupied by ${occupant.name}` : isMine ? "Your seat" : `Seat ${s.id}`}
+                        >
+                          <Armchair size={10} />
+                          <span className="ed-seat-tile-id">{s.id}</span>
+                        </button>
+                      );
+                    })}
+                </div>
+              </div>
+            ))}
           </div>
-        ))}
+        </div>
 
         <div className="ed-legend">
           <span><i style={{ background: "rgba(255,255,255,0.2)" }} /> Available</span>

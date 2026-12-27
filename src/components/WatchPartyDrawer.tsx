@@ -166,7 +166,7 @@ export function WatchPartyDrawer({
           ? isHost
             ? "You are hosting this IMAX screening."
             : "Connected to host playback stream."
-          : "Watch in sync with up to 10 friends in 3D."
+          : "Watch in sync with up to 72 guests in 3D."
       }
       zIndex={85}
     >
@@ -199,28 +199,36 @@ export function WatchPartyDrawer({
 
           <div className="ed-section-label">
             <span>Seat Occupancy</span>
-            <span>{memberList.length} / 10 Guests</span>
+            <span>{memberList.length} / 72 Guests</span>
           </div>
-          <div className="ed-seat-grid-row" style={{ marginBottom: 14 }}>
-            {CINEMA_SEAT_IDS.map((sid) => {
-              const occupantUid = seats[sid];
-              const isOther = Boolean(occupantUid && occupantUid !== localUid);
-              const isMe = occupantUid === localUid;
-              const occupant = occupantUid ? members[occupantUid] : null;
-              return (
-                <button
-                  key={sid}
-                  type="button"
-                  onClick={() => onSelectSeat(sid)}
-                  className={`ed-seat-tile ${isMe ? "is-selected" : ""} ${isOther ? "is-occupied" : ""}`}
-                  title={isMe ? `Your seat (${sid})` : occupant ? `Occupied by ${occupant.name}` : `Take ${sid}`}
-                >
-                  <Armchair size={14} />
-                  <span className="ed-seat-tile-id">{sid}</span>
-                  <span className="ed-seat-tile-meta">{isMe ? "You" : occupant ? occupant.name : "Free"}</span>
-                </button>
-              );
-            })}
+          <div className="ed-seat-scroll" style={{ maxHeight: 176, overflowY: "auto", marginBottom: 14 }}>
+            <div className="ed-seat-map-inner is-12">
+              {["A", "B", "C", "D", "E", "F"].map((row) => (
+                <div className="ed-seat-row" key={row} style={{ marginBottom: 5 }}>
+                  <span className="ed-seat-row-label">{row}</span>
+                  <div className="ed-seat-grid-12">
+                    {CINEMA_SEAT_IDS.filter((sid) => sid.startsWith(row)).map((sid) => {
+                      const occupantUid = seats[sid];
+                      const isOther = Boolean(occupantUid && occupantUid !== localUid);
+                      const isMe = occupantUid === localUid;
+                      const occupant = occupantUid ? members[occupantUid] : null;
+                      return (
+                        <button
+                          key={sid}
+                          type="button"
+                          onClick={() => onSelectSeat(sid)}
+                          className={`ed-seat-tile is-compact ${isMe ? "is-selected" : ""} ${isOther ? "is-occupied" : ""}`}
+                          title={isMe ? `Your seat (${sid})` : occupant ? `Occupied by ${occupant.name}` : `Take ${sid}`}
+                        >
+                          <Armchair size={10} />
+                          <span className="ed-seat-tile-id">{sid}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
 
           <div className="ed-section-label">

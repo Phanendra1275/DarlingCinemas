@@ -24,11 +24,14 @@ import type {
   PlayerPose,
   ChatMessage,
   RoomSeats,
+  IntermissionState,
   PartyEventListener
 } from '../types/party';
 
-// Standard 10 cinema seats
-export const CINEMA_SEAT_IDS = ['A1', 'A2', 'A3', 'A4', 'A5', 'B1', 'B2', 'B3', 'B4', 'B5'] as const;
+// 72 interactive curved amphitheatre seats (6 rows x 12 seats)
+export const CINEMA_SEAT_IDS = (['A', 'B', 'C', 'D', 'E', 'F'] as const).flatMap((row) =>
+  Array.from({ length: 12 }, (_, i) => `${row}${i + 1}`)
+) as unknown as readonly string[];
 
 // Default or environment-provided Firebase configuration
 const firebaseConfig = {
@@ -295,6 +298,13 @@ class LocalPartyBridge {
       this.cache.media = payload.media;
       this.writeStorage(this.cache);
       this.triggerListeners('media', payload.media);
+      return;
+    }
+
+    if (type === 'INTERMISSION' && payload.intermission) {
+      this.cache.intermission = payload.intermission;
+      this.writeStorage(this.cache);
+      this.triggerListeners('intermission', payload.intermission);
       return;
     }
 
@@ -1346,8 +1356,8 @@ export class PartyService {
 
       const members = (this.localBridge.get('members') || {}) as Record<string, RoomMember>;
       const memberCount = Object.keys(members).length;
-      if (memberCount >= 10 && !members[uid]) {
-        return { success: false, error: 'Room is at full capacity (10 / 10 recliners occupied).' };
+      if (memberCount >= 72 && !members[uid]) {
+        return { success: false, error: 'Room is at full capacity (72 / 72 seats occupied).' };
       }
 
       this.localBridge.set(`members/${uid}`, newMember);
@@ -1406,8 +1416,8 @@ export class PartyService {
       const members = (membersSnap.val() || {}) as Record<string, RoomMember>;
       const memberCount = Object.keys(members).length;
 
-      if (memberCount >= 10 && !members[uid]) {
-        return { success: false, error: 'Room is at full capacity (10 / 10 recliners occupied).' };
+      if (memberCount >= 72 && !members[uid]) {
+        return { success: false, error: 'Room is at full capacity (72 / 72 seats occupied).' };
       }
 
       await set(ref(this.db, `rooms/${cleanCode}/members/${uid}`), newMember);
@@ -1730,6 +1740,24 @@ export class PartyService {
   }
 
   /**
+   * Intermission Sync (Host Authority)
+   */
+  public async updateIntermission(intermission: IntermissionState): Promise<void> {
+    if (!this.activeRoomCode || !this.isHost) return;
+    const code = this.activeRoomCode;
+
+    if (this.useLocalFallback || !this.db) {
+      this.localBridge.set('intermission', intermission);
+      this.localBridge.publishCloud({
+        type: 'INTERMISSION',
+        intermission
+      });
+    } else {
+      await set(ref(this.db, `rooms/${code}/intermission`), intermission).catch(console.warn);
+    }
+  }
+
+  /**
    * FEATURE E: Live In-Room Chat
    */
   public async sendChatMessage(text: string): Promise<void> {
@@ -1786,6 +1814,7 @@ export class PartyService {
           if (v) listener.onMedia?.(v);
         }),
         this.localBridge.on('playback', (v) => v && listener.onPlayback?.(v)),
+        this.localBridge.on('intermission', (v) => v && listener.onIntermission?.(v)),
         this.localBridge.on('members', (v) => {
           this.cachedMembers = v || {};
           listener.onMembers?.(this.cachedMembers);
@@ -1821,6 +1850,7 @@ export class PartyService {
     const seatsRef = ref(this.db, `rooms/${code}/seats`);
     const posesRef = ref(this.db, `rooms/${code}/poses`);
     const chatRef = ref(this.db, `rooms/${code}/chat`);
+    const intermissionRef = ref(this.db, `rooms/${code}/intermission`);
 
     const unsubMeta = onValue(metaRef, (s) => {
       if (s.exists()) {
@@ -1859,6 +1889,9 @@ export class PartyService {
       list.sort((a, b) => a.ts - b.ts);
       listener.onChat?.(list);
     });
+    const unsubIntermission = onValue(intermissionRef, (s) => {
+      if (s.exists()) listener.onIntermission?.(s.val() as IntermissionState);
+    });
 
     const cleanup = () => {
       unsubMeta();
@@ -1868,6 +1901,7 @@ export class PartyService {
       unsubSeats();
       unsubPoses();
       unsubChat();
+      unsubIntermission();
     };
     this.unsubscribers.push(cleanup);
     return cleanup;

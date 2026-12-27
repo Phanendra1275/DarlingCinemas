@@ -19,4 +19,6 @@ export type DarlingPreferences = {
     reducedMotion?: boolean;
     highRefresh?: boolean;
     lightingPreset?: "Auto" | "Lights On" | "Dim" | "Movie Dark";
+    displayMode?: "Vision HDR" | "Q-Luxon HDR" | "Reference DCI" | "Vivid LED";
+    audioMode?: "Spatial 3D" | "Dialogue" | "Night Mode" | "Stereo";
 };

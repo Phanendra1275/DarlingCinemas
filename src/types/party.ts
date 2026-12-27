@@ -1,4 +1,6 @@
-export type SeatId = 'A1' | 'A2' | 'A3' | 'A4' | 'A5' | 'B1' | 'B2' | 'B3' | 'B4' | 'B5';
+type SeatRow = 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
+type SeatCol = '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | '10' | '11' | '12';
+export type SeatId = `${SeatRow}${SeatCol}`;
 
 export interface RoomMeta {
   code: string;
@@ -34,13 +36,20 @@ export interface RoomMember {
   gender?: 'Male' | 'Female';
 }
 
+export interface IntermissionState {
+  active: boolean;
+  endsAt: number | null;
+  durationMin: number;
+  startedBy?: string;
+}
+
 export interface PlayerPose {
   x: number;
   y: number;
   z: number;
   yaw: number;
   pitch: number;
-  state: 'walking' | 'standing' | 'seated';
+  state: 'walking' | 'standing' | 'seated' | 'cafe' | 'restroom' | 'lounge';
 }
 
 export interface ChatMessage {
@@ -63,6 +72,7 @@ export interface RoomData {
   seats: RoomSeats;
   poses: Record<string, PlayerPose>;
   chat: Record<string, ChatMessage>;
+  intermission?: IntermissionState;
 }
 
 export type PartyEventListener = {
@@ -73,5 +83,6 @@ export type PartyEventListener = {
   onSeats?: (seats: RoomSeats) => void;
   onPoses?: (poses: Record<string, PlayerPose>) => void;
   onChat?: (chat: ChatMessage[]) => void;
+  onIntermission?: (state: IntermissionState) => void;
   onError?: (err: Error) => void;
 };

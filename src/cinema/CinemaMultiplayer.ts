@@ -22,7 +22,7 @@ export interface RemoteAvatarRig {
   targetPos: THREE.Vector3;
   currentYaw: number;
   targetYaw: number;
-  state: 'walking' | 'standing' | 'seated';
+  state: 'walking' | 'standing' | 'seated' | 'cafe' | 'restroom' | 'lounge';
   walkPhase: number;
 }
 
@@ -384,7 +384,7 @@ export class CinemaMultiplayer {
     localPlayerPos: THREE.Vector3,
     localYaw: number,
     localPitch: number,
-    localState: 'walking' | 'standing' | 'seated'
+    localState: 'walking' | 'standing' | 'seated' | 'cafe' | 'restroom' | 'lounge'
   ) {
     // 1. Send local player pose heartbeat throttled to 110ms
     if (partyService.getActiveRoom()) {

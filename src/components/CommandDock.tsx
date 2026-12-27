@@ -14,8 +14,14 @@ import {
   Sparkles,
   Moon,
   Lamp,
+  Maximize,
+  Minimize,
+  Coffee,
+  DoorOpen,
+  Sofa,
+  Timer,
 } from "lucide-react";
-import type { LightingPreset } from "../../app/theatre";
+import type { LightingPreset, ScreenFitMode, TheatreZone } from "../../app/theatre";
 
 const QUICK_REACTIONS = ["🍿", "❤️", "😂", "👏", "😮", "🔥"];
 const LIGHTING_OPTIONS: { id: LightingPreset; label: string; icon: React.ReactNode }[] = [
@@ -40,18 +46,28 @@ export interface CommandDockProps {
   progress: number;
   duration: number;
   seat: string | null;
+  reservedSeat: string | null;
+  zone: TheatreZone;
+  intermissionActive: boolean;
   activePartyCode: string | null;
   isHost: boolean;
   isChatOpen: boolean;
   chatUnread: number;
   activePanel: string | null;
   lightingPreset: LightingPreset;
+  screenFitMode: ScreenFitMode;
+  isFullscreen: boolean;
   onTogglePlay: () => void;
   onSeek: (val: number) => void;
-  onOpenPanel: (panel: "player" | "seats" | "party" | "settings") => void;
+  onOpenPanel: (panel: "player" | "seats" | "party" | "settings" | "cafe") => void;
+  onGoToZone: (dest: "CAFE" | "RESTROOMS" | "LOUNGE") => void;
+  onReturnToSeat: () => void;
+  onCallIntermission: (minutes: number | null) => void;
   onToggleChat: () => void;
   onReaction: (emoji: string) => void;
   onChangeLighting: (preset: LightingPreset) => void;
+  onToggleFullscreen: () => void;
+  onToggleScreenFit: () => void;
   onPointerEnter?: () => void;
   onPointerLeave?: () => void;
 }
@@ -64,24 +80,34 @@ export function CommandDock({
   progress,
   duration,
   seat,
+  reservedSeat,
+  zone,
+  intermissionActive,
   activePartyCode,
   isHost,
   isChatOpen,
   chatUnread,
   activePanel,
   lightingPreset,
+  screenFitMode,
+  isFullscreen,
   onTogglePlay,
   onSeek,
   onOpenPanel,
+  onGoToZone,
+  onReturnToSeat,
+  onCallIntermission,
   onToggleChat,
   onReaction,
   onChangeLighting,
+  onToggleFullscreen,
+  onToggleScreenFit,
   onPointerEnter,
   onPointerLeave,
 }: CommandDockProps) {
-  const [popover, setPopover] = useState<"react" | "lights" | null>(null);
+  const [popover, setPopover] = useState<"react" | "lights" | "break" | null>(null);
 
-  const togglePopover = (next: "react" | "lights") => {
+  const togglePopover = (next: "react" | "lights" | "break") => {
     setPopover((curr) => (curr === next ? null : next));
   };
 
@@ -105,6 +131,90 @@ export function CommandDock({
               {emoji}
             </button>
           ))}
+        </div>
+      )}
+
+      {popover === "break" && (
+        <div className="ed-dock-popover ed-break-popover" role="group" aria-label="Intermission break zones">
+          <button
+            type="button"
+            className={`ed-popover-seg ${zone === "cafe" ? "is-active" : ""}`}
+            onClick={() => {
+              onGoToZone("CAFE");
+              setPopover(null);
+            }}
+          >
+            <Coffee size={13} />
+            <span>Café</span>
+          </button>
+          <button
+            type="button"
+            className={`ed-popover-seg ${zone === "restrooms" ? "is-active" : ""}`}
+            onClick={() => {
+              onGoToZone("RESTROOMS");
+              setPopover(null);
+            }}
+          >
+            <DoorOpen size={13} />
+            <span>Restrooms</span>
+          </button>
+          <button
+            type="button"
+            className={`ed-popover-seg ${zone === "lounge" ? "is-active" : ""}`}
+            onClick={() => {
+              onGoToZone("LOUNGE");
+              setPopover(null);
+            }}
+          >
+            <Sofa size={13} />
+            <span>Lounge</span>
+          </button>
+          {reservedSeat && !seat && (
+            <button
+              type="button"
+              className="ed-popover-seg is-active"
+              onClick={() => {
+                onReturnToSeat();
+                setPopover(null);
+              }}
+            >
+              <Armchair size={13} />
+              <span>Seat {reservedSeat}</span>
+            </button>
+          )}
+          {(!activePartyCode || isHost) && (
+            <>
+              <span className="ed-popover-sep" aria-hidden="true" />
+              {intermissionActive ? (
+                <button
+                  type="button"
+                  className="ed-popover-seg is-active"
+                  onClick={() => {
+                    onCallIntermission(null);
+                    setPopover(null);
+                  }}
+                >
+                  <Timer size={13} />
+                  <span>Resume</span>
+                </button>
+              ) : (
+                [5, 10].map((min) => (
+                  <button
+                    key={min}
+                    type="button"
+                    className="ed-popover-seg"
+                    onClick={() => {
+                      onCallIntermission(min);
+                      setPopover(null);
+                    }}
+                  >
+                    <Timer size={13} />
+                    <span>{min}m Break</span>
+                  </button>
+                ))
+              )}
+            </>
+          )}
         </div>
       )}
 
@@ -255,6 +365,22 @@ export function CommandDock({
 
         <button
           type="button"
+          className={`ed-dock-btn ${popover === "break" || zone !== "hall" ? "is-active" : ""}`}
+          aria-label="Break, Café & Restrooms"
+          title="Café, Restrooms & Intermission"
+          onClick={() => togglePopover("break")}
+        >
+          <Coffee />
+          {intermissionActive && (
+            <span
+              className="ed-live-dot is-host"
+              style={{ position: "absolute", top: 6, right: 6, width: 6, height: 6 }}
+            />
+          )}
+        </button>
+
+        <button
+          type="button"
           className={`ed-dock-btn ${activePanel === "party" ? "is-active" : ""}`}
           aria-label="Watch Party"
           title="Watch Party"
@@ -319,6 +445,36 @@ export function CommandDock({
           }}
         >
           <SlidersHorizontal />
+        </button>
+
+        {hasMedia && (
+          <button
+            type="button"
+            className={`ed-dock-btn ed-hide-mobile ${screenFitMode === "fill" ? "is-active" : ""}`}
+            aria-label={screenFitMode === "fill" ? "Fit video frame" : "Fill curved screen"}
+            title={screenFitMode === "fill" ? "Fill Screen (V) — click for Fit" : "Fit Frame (V) — click to Fill"}
+            onClick={() => {
+              setPopover(null);
+              onToggleScreenFit();
+            }}
+          >
+            <span style={{ fontSize: 10, fontWeight: 700, letterSpacing: "0.06em" }}>
+              {screenFitMode === "fill" ? "FILL" : "FIT"}
+            </span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          className={`ed-dock-btn ${isFullscreen ? "is-active" : ""}`}
+          aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+          title={isFullscreen ? "Exit Fullscreen (F)" : "Fullscreen (F)"}
+          onClick={() => {
+            setPopover(null);
+            onToggleFullscreen();
+          }}
+        >
+          {isFullscreen ? <Minimize /> : <Maximize />}
         </button>
       </nav>
     </div>

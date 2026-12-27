@@ -13,7 +13,7 @@ import {
   UserRound,
 } from "lucide-react";
 import { SwipeSheet } from "./SwipeSheet";
-import type { LightingPreset } from "../../app/theatre";
+import type { LightingPreset, DisplayMode, AudioMode } from "../../app/theatre";
 
 type QualityMode = "Performance" | "Adaptive" | "Ultra";
 
@@ -22,6 +22,10 @@ export interface SettingsPanelProps {
   onClose: () => void;
   lightingPreset: LightingPreset;
   onChangeLighting: (preset: LightingPreset) => void;
+  displayMode: DisplayMode;
+  onChangeDisplayMode: (mode: DisplayMode) => void;
+  audioMode: AudioMode;
+  onChangeAudioMode: (mode: AudioMode) => void;
   quality: QualityMode;
   onChangeQuality: (q: QualityMode) => void;
   fps: number | null;
@@ -45,6 +49,20 @@ const LIGHT_PRESETS: { id: LightingPreset; title: string; desc: string; icon: Re
   { id: "Movie Dark", title: "IMAX Dark", desc: "Pure laser screen dominance.", icon: <Moon size={15} /> },
 ];
 
+const DISPLAY_MODES: { id: DisplayMode; title: string; desc: string }[] = [
+  { id: "Vision HDR", title: "Vision HDR", desc: "Scene-adaptive dynamic HDR & ACES roll-off." },
+  { id: "Q-Luxon HDR", title: "Q-Luxon HDR", desc: "True-black MicroLED contrast & HDR punch." },
+  { id: "Reference DCI", title: "Reference DCI", desc: "Neutral studio-accurate cinema grade." },
+  { id: "Vivid LED", title: "Vivid LED", desc: "High-impact wide-gamut color pop." },
+];
+
+const AUDIO_MODES: { id: AudioMode; title: string; desc: string }[] = [
+  { id: "Spatial 3D", title: "Spatial 3D", desc: "8-speaker HRTF surround, LFE bass & hall reverb." },
+  { id: "Dialogue", title: "Dialogue", desc: "Crisp +5dB vocal clarity with tight acoustics." },
+  { id: "Night Mode", title: "Night Mode", desc: "Heavy compression & soft bass for late viewing." },
+  { id: "Stereo", title: "Stereo", desc: "Direct unmodified stereo output." },
+];
+
 const QUALITY_MODES: { id: QualityMode; desc: string }[] = [
   { id: "Performance", desc: "Smooth battery-friendly rendering." },
   { id: "Adaptive", desc: "Balanced sharpness and frame rate." },
@@ -56,6 +74,10 @@ export function SettingsPanel({
   onClose,
   lightingPreset,
   onChangeLighting,
+  displayMode,
+  onChangeDisplayMode,
+  audioMode,
+  onChangeAudioMode,
   quality,
   onChangeQuality,
   fps,
@@ -100,6 +122,47 @@ export function SettingsPanel({
           </button>
         ))}
       </div>
+
+      <div className="ed-section-label">
+        <span>Vision HDR Calibration</span>
+      </div>
+      <div className="ed-preset-grid" role="radiogroup" aria-label="Vision HDR calibration">
+        {DISPLAY_MODES.map((m) => (
+          <button
+            key={m.id}
+            type="button"
+            role="radio"
+            aria-checked={displayMode === m.id}
+            className={`ed-preset-card ${displayMode === m.id ? "is-active" : ""}`}
+            onClick={() => onChangeDisplayMode(m.id)}
+          >
+            <strong>{m.title}</strong>
+            <span>{m.desc}</span>
+          </button>
+        ))}
+      </div>
+
+      <div className="ed-section-label">
+        <span>Spatial Audio Engine</span>
+      </div>
+      <div className="ed-preset-grid" role="radiogroup" aria-label="Spatial audio engine">
+        {AUDIO_MODES.map((m) => (
+          <button
+            key={m.id}
+            type="button"
+            role="radio"
+            aria-checked={audioMode === m.id}
+            className={`ed-preset-card ${audioMode === m.id ? "is-active" : ""}`}
+            onClick={() => onChangeAudioMode(m.id)}
+          >
+            <strong>{m.title}</strong>
+            <span>{m.desc}</span>
+          </button>
+        ))}
+      </div>
+      <p style={{ fontSize: 10.5, color: "rgba(186,198,218,0.46)", margin: "8px 0 0", lineHeight: 1.4 }}>
+        Simulated via real-time Web Audio HRTF 3D DSP &amp; WebGL dynamic HDR tone mapping (not licensed hardware Dolby decoding).
+      </p>
 
       <div className="ed-section-label">
         <span>Audio Output</span>
@@ -200,7 +263,7 @@ export function SettingsPanel({
           color: "rgba(186,198,218,0.38)",
         }}
       >
-        ETERNAL DRAFT STUDIOS · IMAX LASER EDITION
+        ETERNAL DRAFT STUDIOS · Q-LUXON LED EDITION
       </div>
     </SwipeSheet>
   );

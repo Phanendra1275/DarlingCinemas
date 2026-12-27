@@ -14,8 +14,10 @@ import {
   Armchair,
   Focus,
   Clock,
+  Maximize2,
 } from "lucide-react";
 import { SwipeSheet } from "./SwipeSheet";
+import type { ScreenFitMode } from "../../app/theatre";
 
 export interface RecentMediaItem {
   id: string;
@@ -46,6 +48,7 @@ export interface MediaHubPanelProps {
   error: string;
   zoom: boolean;
   isSeated: boolean;
+  screenFitMode: ScreenFitMode;
   recent: RecentMediaItem[];
   onPickFile: () => void;
   onDropFile: (file: File) => void;
@@ -58,6 +61,7 @@ export interface MediaHubPanelProps {
   onChangeRate: (val: number) => void;
   onToggleLoop: () => void;
   onToggleZoom: () => void;
+  onToggleScreenFit: () => void;
   onOpenSeats: () => void;
 }
 
@@ -77,6 +81,7 @@ export function MediaHubPanel({
   error,
   zoom,
   isSeated,
+  screenFitMode,
   recent,
   onPickFile,
   onDropFile,
@@ -89,6 +94,7 @@ export function MediaHubPanel({
   onChangeRate,
   onToggleLoop,
   onToggleZoom,
+  onToggleScreenFit,
   onOpenSeats,
 }: MediaHubPanelProps) {
   const [tab, setTab] = useState<"upload" | "link" | "share">("upload");
@@ -100,7 +106,7 @@ export function MediaHubPanel({
       isOpen={isOpen}
       onClose={onClose}
       eyebrow="Media Hub"
-      title="Now on the IMAX Screen"
+      title="Now on Q-Luxon LED"
       subtitle="Local playback stays privately on your device."
     >
       {hasMedia && (
@@ -231,6 +237,17 @@ export function MediaHubPanel({
             >
               <Repeat size={13} />
               <span>Loop</span>
+            </button>
+
+            <button
+              type="button"
+              className={`ed-chip-btn ${screenFitMode === "fill" ? "is-active" : ""}`}
+              style={{ height: 34, padding: "0 10px", fontSize: 11.5 }}
+              aria-pressed={screenFitMode === "fill"}
+              onClick={onToggleScreenFit}
+            >
+              <Maximize2 size={13} />
+              <span>{screenFitMode === "fill" ? "Fill" : "Fit"}</span>
             </button>
 
             {isSeated && (
